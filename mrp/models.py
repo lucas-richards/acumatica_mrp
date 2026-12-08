@@ -99,6 +99,7 @@ class PoHistory(models.Model):
     order_nbr = models.CharField(max_length=30)
     order_date = models.DateField()
     qty = models.DecimalField(**QTY)
+    unit_cost = models.DecimalField(max_digits=18, decimal_places=6, null=True, blank=True)   # per base unit
 
     class Meta:
         verbose_name_plural = 'PO history'
@@ -185,6 +186,22 @@ class UsageChoice(models.Model):
     custom_usage = models.DecimalField(**QTY, null=True, blank=True)
     updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
     updated_at = models.DateTimeField(auto_now=True)
+
+
+class VendorSchedule(models.Model):
+    """A vendor ordered from on a fixed rhythm (e.g. every 14 days). While auto-draft is on, the suggested
+    quantity leaves (lead time + the days between orders) of inventory when the order arrives, and a draft
+    email is created when the next order is due, or earlier if an item gets low."""
+    vendor_id = models.CharField(max_length=30, unique=True)
+    order_every_days = models.PositiveSmallIntegerField(default=14, validators=[MinValueValidator(1), MaxValueValidator(90)])
+    auto_draft = models.BooleanField(default=False)
+    next_due = models.DateField(null=True, blank=True)
+    last_drafted = models.DateField(null=True, blank=True)
+    set_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f'{self.vendor_id} every {self.order_every_days} days'
 
 
 class WarningAck(models.Model):

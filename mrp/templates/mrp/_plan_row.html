@@ -1,7 +1,7 @@
 {% load mrp_format %}<tr class="row-{{ p.status|status_class }}" data-sku="{{ p.sku }}" data-need="{{ p.missing_for_months_left }}" data-search="{{ p.sku|lower }} {{ p.component.description|lower }}" data-vendor="{{ p.component.vendor_id|default:'' }}" data-status="{{ p.status.value }}" data-backordered="{% if p.component.on_hand < 0 %}1{% else %}0{% endif %}" data-stock="{{ p.stock_for_arrival|plain_num }}" data-usage="{{ p.usage_per_month|plain_num }}" data-lead="{{ p.lead_time_months|plain_num }}">
           <th scope="row" class="component-cell">
             <input type="hidden" name="sku" value="{{ p.sku }}">
-            <span class="sku">{{ p.sku }}</span><button type="button" class="chart-btn" data-toggle-row aria-expanded="false" aria-controls="bd-{{ p.sku|dom_id }}" aria-label="2 year graph of inventory levels for {{ p.sku }}" title="2 year graph, inventory levels"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-7"/></svg></button><button type="button" class="chart-btn report-btn" data-report-url="{% url 'mrp:report' p.sku %}" aria-label="Purchase requisition for {{ p.sku }}" title="Purchase requisition (print or PDF)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h6"/></svg></button> · {{ p.component.description }}
+            <span class="sku">{{ p.sku }}</span><button type="button" class="chart-btn" data-toggle-row aria-expanded="false" aria-controls="bd-{{ p.sku|dom_id }}" aria-label="2 year graph of inventory levels for {{ p.sku }}" title="2 year graph, inventory levels"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-7"/></svg></button><button type="button" class="chart-btn report-btn" data-report-url="{% url 'mrp:report' p.sku %}" aria-label="Purchasing recommendation for {{ p.sku }}" title="Purchasing recommendation (print or PDF)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h6"/></svg></button> · {{ p.component.description }}
             <span class="vendor-name">{{ p.component.vendor_name|default:"No vendor" }}</span>
             {% if p.flags %}<span class="flags">{% for f in p.flags %}{% if f.value == 'no_default_vendor' or f.value == 'vendor_mismatch' %}<span class="flag flag-warn">{% if f.value == 'no_default_vendor' %}No default vendor set{% else %}Last PO: {{ p.component.last_po_vendor_name|default:p.component.last_po_vendor_id }} &middot; default: {{ p.component.default_vendor_name|default:p.component.default_vendor_id }}{% endif %}{% if is_planner %}<button type="button" class="flag-done" hx-post="{% url 'mrp:warning_done' %}" hx-vals='{"sku": "{{ p.sku|escapejs }}", "flag": "{{ f.value }}"}' hx-target="closest tr" hx-swap="outerHTML" title="Fixed it or checked it? Hide this for a week; it comes back if it is still not fixed">Done</button>{% endif %}</span>{% else %}<span class="flag">{{ f|flag_label }}</span>{% endif %}{% endfor %}</span>{% endif %}
           </th>
@@ -30,22 +30,19 @@
           </td>
           <td class="num">{% if p.component.in_receiving %}<span class="receiving">{{ p.component.in_receiving|qty }}</span>{% else %}<span class="muted">0</span>{% endif %}</td>
           <td class="mos-cell">
-            {% if p.component.on_hand < 0 %}
-            <span class="text-danger strong">Back ordered</span>
-            {% else %}
             {% supply_bar p as bar %}
             <div class="mos">
-              <div class="bar" role="img" aria-label="{{ p.months_of_supply|months }} months of supply; lead time {{ p.lead_time_months|months }} months; reorder point {{ p.target_months|months }} months">
-                <span class="bar-fill fill-{{ p.status|status_class }}" style="width: {{ bar.fill }}%"></span>
+              <div class="bar" role="img" aria-label="{{ p.months_of_supply|months }} months of supply; lead time {{ p.lead_time_months|months }} months; reorder point {{ p.target_months|months }} months{% if bar.with_order %}; orange is the supply once open orders arrive{% endif %}">
+                {% if bar.with_order %}<span class="bar-fill fill-order" style="width: {{ bar.with_order }}%"></span>{% endif %}
+                <span class="bar-fill {% if bar.below_lead %}fill-short{% else %}fill-{{ p.status|status_class }}{% endif %}" style="width: {{ bar.fill }}%"></span>
                 <span class="bar-line line-lead" style="left: {{ bar.lead }}%"></span>
                 <span class="bar-line line-reorder" style="left: {{ bar.reorder }}%"></span>
                 <span class="bar-label label-lead" style="left: {{ bar.lead }}%" aria-hidden="true">LT</span>
                 <span class="bar-label label-reorder" style="left: {{ bar.reorder }}%" aria-hidden="true">+{{ p.prepare_days }}d</span>
               </div>
-              <span class="mos-value">{{ p.months_of_supply|months }}</span>
+              <span class="mos-value">{% if p.component.on_hand < 0 %}<span class="text-danger strong">Back ordered</span>{% else %}{{ p.months_of_supply|months }}{% endif %}</span>
             </div>
             <span class="pill pill-{{ p.status|status_class }}">{{ p.status.value }}</span>
-            {% endif %}
           </td>
           <td class="num">
             {% if is_planner %}<input type="text" inputmode="decimal" autocomplete="off" name="qty" class="qty-input" value="{{ p.default_order_qty|plain_qty }}" aria-label="Order quantity for {{ p.sku }}">

@@ -1,11 +1,13 @@
 import datetime as dt
+import json
+import re
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
-from django.http import Http404, HttpResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -13,7 +15,7 @@ from django.views.decorators.http import require_GET, require_POST
 
 from planning.models import BASES
 
-from . import exports, models, services, sync
+from . import drafts, exports, models, pdf_reports, reports, services, sync, vendor_drafts
 from .roles import is_planner, planner_required, viewer_required
 
 def _query(options, **changes):
@@ -21,6 +23,11 @@ def _query(options, **changes):
     params.update(changes)
     params = {k: v for k, v in params.items() if v not in ('', None)}
     return '?' + urlencode(params) if params else ''
+
+
+def _result(request):
+    settings_obj = models.PlanSettings.load()
+    return services.build_plan(services.options_from_query(request.GET, settings_obj), settings_obj)
 
 
 def _plan_context(request):
@@ -77,32 +84,96 @@ def breakdown(request, sku):
     return render(request, 'mrp/_breakdown.html', {'plan': plan_row})
 
 
+
+@require_GET
+@viewer_required
+def vendor_report(request, vendor_id):
+    """The one-vendor report: every item of the vendor, 25 to a page (shown in a pop-up and printed from there)."""
+    context = reports.vendor_report(_result(request), vendor_id, user=request.user)
+    if context is None:
+        raise Http404('Unknown vendor')
+    context['can_draft'] = is_planner(request.user)
+    context['schedule'] = models.VendorSchedule.objects.filter(vendor_id=vendor_id).first()
+    return render(request, 'mrp/_vendor_report.html', context)
+
+
+@require_POST
+@planner_required
+def vendor_schedule(request):
+    """Save how often a vendor is ordered from, and whether drafts are created automatically."""
+    vendor_id = request.POST.get('vendor_id', '').strip()
+    try:
+        days = int(request.POST.get('order_every_days', ''))
+    except ValueError:
+        days = 0
+    if not vendor_id or not 1 <= days <= 90:
+        return JsonResponse({'ok': False, 'message': 'Order every must be between 1 and 90 days.'}, status=400)
+    on = request.POST.get('auto_draft') in ('1', 'true', 'on')
+    schedule, _ = models.VendorSchedule.objects.get_or_create(vendor_id=vendor_id)
+    if on and (not schedule.auto_draft or schedule.next_due is None):
+        schedule.next_due = services.today()              # turned on: the first draft is due now
+    schedule.order_every_days, schedule.auto_draft, schedule.set_by = days, on, request.user
+    schedule.save()
+    return JsonResponse({'ok': True, 'message': 'Saved.', 'next_due': schedule.next_due.isoformat() if on and schedule.next_due else ''})
+
+
 @require_GET
 @viewer_required
 def report(request, sku):
-    """The purchase requisition sheet for one item (an A4 page, shown in a pop-up and printed from there)."""
-    settings_obj = models.PlanSettings.load()
-    options = services.options_from_query(request.GET, settings_obj)
-    result = services.build_plan(options, settings_obj)
-    plan_row = next((p for p in result.all_plans if p.sku == sku), None)
-    if plan_row is None:
+    """The purchasing recommendation sheet for one item (an A4 page, shown in a pop-up and printed from there)."""
+    context = reports.item_report(_result(request), sku, reports.parse_qty(request.GET.get('qty')), user=request.user)
+    if context is None:
         raise Http404('Unknown component')
-    try:
-        qty = max(Decimal(request.GET.get('qty', '0').replace(',', '').strip() or '0'), Decimal(0))
-    except InvalidOperation:
-        qty = Decimal(0)
+    context['history_url'] = settings.INVENTORY_HISTORY_URL
+    context['can_draft'] = is_planner(request.user)
+    return render(request, 'mrp/_report.html', context)
+
+
+@require_POST
+@planner_required
+def report_draft(request):
+    """Save the report as a draft email in the planner's mailbox, with the PDF attached."""
+    result = _result(request)
     today = timezone.localdate()
-    lead = plan_row.component.lead_time_days
-    user = request.user
-    return render(request, 'mrp/_report.html', {
-        'p': plan_row,
-        'qty': qty,
-        'with_order': plan_row.months_at_arrival_with(qty),
-        'today': today,
-        'needed_by': today + dt.timedelta(days=lead or 0),
-        'requested_by': (user.get_full_name() or user.get_username()) if user.is_authenticated else '',
-        'history_url': settings.INVENTORY_HISTORY_URL,
-    })
+    kind = request.POST.get('kind')
+    if kind == 'vendor':
+        try:
+            qtys = json.loads(request.POST.get('qtys') or '{}')
+        except ValueError:
+            qtys = {}
+        try:
+            made = vendor_drafts.vendor_draft(result, request.POST.get('key', ''), qtys=qtys, user=request.user)
+        except drafts.DraftError as error:
+            return JsonResponse({'ok': False, 'message': str(error)}, status=502)
+        if made is None:
+            raise Http404('Unknown vendor')
+        signed, to, _subject = made
+    else:
+        sku = request.POST.get('key', '')
+        try:
+            needed = dt.date.fromisoformat(request.POST.get('needed_by', ''))
+        except ValueError:
+            needed = None
+        context = reports.item_report(result, sku, reports.parse_qty(request.POST.get('qty')), needed_by=needed,
+                                      user=request.user)
+        if context is None:
+            raise Http404('Unknown component')
+        pdf = pdf_reports.item_pdf(context, chart_png=pdf_reports.decode_data_url(request.POST.get('chart')))
+        subject = f"Purchasing recommendation - {sku} - {today:%b} {today.day}, {today.year}"
+        filename = f"Purchasing recommendation {sku} {today:%Y-%m-%d}.pdf"
+        to = context['vendor'].email if context['vendor'] else ''
+        try:
+            signed = drafts.save_draft(subject=subject, to=to, pdf=pdf, filename=filename,
+                                       sender_name=reports.user_name(request.user))
+        except drafts.DraftError as error:
+            return JsonResponse({'ok': False, 'message': str(error)}, status=502)
+    notes = []
+    if not to:
+        notes.append('the vendor has no email on file, so no recipient yet')
+    if not signed:
+        notes.append("your Fastmail signature could not be read, so it has none")
+    return JsonResponse({'ok': True, 'message': 'Draft saved in your Drafts folder'
+                         + (' (' + '; '.join(notes) + ')' if notes else '') + '.'})
 
 
 @require_POST

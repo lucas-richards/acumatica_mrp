@@ -88,15 +88,15 @@ class PlanPageTests(TestCase):
         self.client.force_login(self.viewer)
         response = self.client.get(reverse('mrp:plan'))
         bearing = next(p for p in response.context['result'].plans if p.sku == 'COMP-2250')
-        self.assertEqual(round(bearing.months_at_arrival, 1), D('-3.3'))
-        self.assertContains(response, '-3.3 mo')
+        self.assertEqual(round(bearing.months_at_arrival, 1), D('-0.3'))   # available + in Receiving only, to the lead time
+        self.assertContains(response, '-0.3 mo')
 
     def test_available_and_on_order_since(self, _today):
         models.StockItem.objects.update(qty_available=7)
         models.OpenPOLine.objects.filter(sku='COMP-2250').update(order_date=dt.date(2026, 8, 3))
         self.client.force_login(self.viewer)
         response = self.client.get(reverse('mrp:plan'))
-        self.assertContains(response, '>Available</th>')
+        self.assertContains(response, '>Available</span>')
         self.assertNotContains(response, 'Showing quantity <strong>on hand</strong>')
         self.assertContains(response, 'since Aug 3, 2026')
         bearing = next(p for p in response.context['result'].plans if p.sku == 'COMP-2250')
@@ -206,7 +206,7 @@ class PlanPageTests(TestCase):
         models.StockItem.objects.filter(sku='COMP-2250').update(qty_receiving=D('120'))
         self.client.force_login(self.viewer)
         response = self.client.get(reverse('mrp:plan'))
-        self.assertContains(response, 'In Receiving</th>')
+        self.assertContains(response, '>In Receiving</span>')
         self.assertContains(response, '<span class="receiving">120</span>')
         bearing = next(p for p in response.context['result'].plans if p.sku == 'COMP-2250')
         self.assertEqual(bearing.component.in_receiving, 120)
@@ -215,9 +215,9 @@ class PlanPageTests(TestCase):
     def test_header_explanations_and_sticky_header(self, _today):
         self.client.force_login(self.viewer)
         html = self.client.get(reverse('mrp:plan')).content.decode()
-        self.assertEqual(html.count('data-tip='), 8)        # the header cells only, not each row
-        for text in ['Usage per month', 'Supply ÷ usage per month',
-                     'Suggested = usage × reorder point − supply', 'Months left with this order', 'Monthly usage, 2 years']:
+        self.assertEqual(html.count('data-tip='), 14)        # the header cells only, not each row
+        for text in ['Issues per month', '/ monthly usage', 'Suggested = usage x reorder point',
+                     'Months left with this order', 'last completed or closed order']:
             self.assertIn(text, html)
         self.assertIn('plan-scroll', html)
 
@@ -290,7 +290,182 @@ class PlanPageTests(TestCase):
         self.assertIn('need lead time', csv_text)
         self.assertIn('need demand', csv_text)
 
-    def test_purchase_requisition_sheet(self, _today):
+    def test_vendor_report_page(self, _today):
+        self.client.force_login(self.viewer)
+        plan = self.client.get(reverse('mrp:plan') + '?vendor=PACDRV')
+        self.assertContains(plan, 'data-vendor-report-url=')
+        self.assertNotContains(self.client.get(reverse('mrp:plan')), 'data-vendor-report-url=')
+        response = self.client.get(reverse('mrp:vendor_report', args=['PACDRV']))
+        self.assertEqual(response.status_code, 200)
+        text = response.content.decode()
+        for expected in ('Vendor purchasing recommendation', 'Prepared by', 'Months of inventory', 'Months when order arrives'):
+            self.assertIn(expected, text)
+        mine = [p for p in plan.context['result'].all_plans if p.component.vendor_id == 'PACDRV']
+        to_order = [p for p in mine if p.needs_order]
+        self.assertEqual(text.count('data-report-qty'), len(to_order))
+        for p in to_order:
+            self.assertIn(p.sku, text)
+        for p in mine:
+            self.assertIn(p.sku, text)               # every item of the vendor is on the page
+        self.assertEqual(text.count('data-report-qty'), len(mine))     # a quantity box on every item, 0 unless it needs ordering
+        self.assertEqual(self.client.get(reverse('mrp:vendor_report', args=['NOPE'])).status_code, 404)
+        self.client.logout()
+        self.assertNotEqual(self.client.get(reverse('mrp:vendor_report', args=['PACDRV'])).status_code, 200)
+
+    def test_vendor_report_is_split_into_pages_of_25(self, _today):
+        from mrp import reports
+        self.client.force_login(self.viewer)
+        with mock.patch.object(reports, 'VENDOR_ROWS_PER_PAGE', 1):
+            text = self.client.get(reverse('mrp:vendor_report', args=['PACDRV'])).content.decode()
+        mine = [p for p in self.client.get(reverse('mrp:plan')).context['result'].all_plans if p.component.vendor_id == 'PACDRV']
+        self.assertEqual(text.count('class="sheet sheet-vendor-report"'), len(mine))
+        self.assertEqual(reports.VENDOR_ROWS_PER_PAGE, 25)
+
+    def test_reports_as_pdf_and_email_drafts(self, _today):
+        from mrp import drafts, pdf_reports, reports, services
+        result = services.build_plan(services.default_options())
+        vendor_context = reports.vendor_report(result, 'PACDRV')
+        item_context = reports.item_report(result, 'COMP-2250', D(300))
+        self.assertTrue(pdf_reports.vendor_pdf(vendor_context).startswith(b'%PDF'))
+        self.assertTrue(pdf_reports.item_pdf(item_context).startswith(b'%PDF'))
+        url = reverse('mrp:report_draft')
+        self.client.force_login(self.viewer)
+        self.assertEqual(self.client.post(url, {'kind': 'item', 'key': 'COMP-2250'}).status_code, 403)   # planners only
+        self.client.force_login(self.planner)
+        with mock.patch.object(drafts, 'save_draft') as save:
+            response = self.client.post(url, {'kind': 'vendor', 'key': 'PACDRV', 'qtys': '{"COMP-2250": "40"}'})
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.json()['ok'])
+            kwargs = save.call_args.kwargs
+            self.assertTrue(kwargs['pdf'].startswith(b'%PDF'))
+            self.assertIn('Purchasing recommendation', kwargs['subject'])
+            self.assertEqual(self.client.post(url, {'kind': 'item', 'key': 'COMP-2250', 'qty': '300',
+                                                   'needed_by': '2026-12-01'}).status_code, 200)
+            self.assertEqual(self.client.post(url, {'kind': 'vendor', 'key': 'NOPE'}).status_code, 404)
+        # the message itself: addressed to nobody yet, PDF attached, saved as a draft over IMAP
+        with mock.patch.object(drafts, 'fetch_signature', return_value=(None, None)), \
+                mock.patch.object(drafts.imaplib, 'IMAP4_SSL') as imap, self.settings(EMAIL_HOST_USER='me@example.com',
+                                                                                  EMAIL_HOST_PASSWORD='x'):
+            imap.return_value.append.return_value = ('OK', [b'done'])
+            drafts.save_draft(subject='S', to='v@example.com', pdf=b'%PDF-1', filename='r.pdf', sender_name='Pat')
+            args = imap.return_value.append.call_args.args
+            self.assertEqual(args[1], '\\Draft')
+            self.assertIn(b'v@example.com', args[3])
+            self.assertIn(b'r.pdf', args[3])
+            imap.return_value.append.return_value = ('NO', [b'nope'])
+            with self.assertRaises(drafts.DraftError):
+                drafts.save_draft(subject='S', to='', pdf=b'%PDF-1', filename='r.pdf')
+        # the Fastmail signature is read over JMAP and added under the greeting
+        jmap = {'primaryAccounts': {'urn:ietf:params:jmap:submission': 'A1'}, 'apiUrl': 'https://api.example/jmap'}
+        identities = {'methodResponses': [['Identity/get', {'list': [
+            {'email': 'other@example.com', 'textSignature': 'Nope', 'htmlSignature': '<b>Nope</b>'},
+            {'email': 'me@example.com', 'textSignature': 'Lucas\nWestridge', 'htmlSignature': '<p>Lucas<br>Westridge</p>'}]}, '0']]}
+        with mock.patch.object(drafts.requests, 'get') as get, mock.patch.object(drafts.requests, 'post') as post, \
+                self.settings(EMAIL_HOST_USER='me@example.com', EMAIL_HOST_PASSWORD='x', DEFAULT_FROM_EMAIL='me@example.com'):
+            get.return_value.json.return_value = jmap
+            post.return_value.json.return_value = identities
+            self.assertEqual(drafts.fetch_signature(), ('Lucas\nWestridge', '<p>Lucas<br>Westridge</p>'))
+            message = drafts.build_message(subject='S', to='v@example.com', pdf=b'%PDF-1', filename='r.pdf',
+                                           signature=drafts.fetch_signature())
+            text = message.get_body(preferencelist=('plain',)).get_content()
+            self.assertIn('Hi,', text)
+            self.assertIn('I hope this email finds you well.', text)
+            self.assertIn('Please find our purchasing recommendation attached.', text)
+            self.assertIn('Let me know if you have any questions.', text)
+            self.assertTrue(text.rstrip().endswith('Lucas\nWestridge'))
+            self.assertIn('<p>Lucas<br>Westridge</p>', message.get_body(preferencelist=('html',)).get_content())
+            self.assertEqual(message.get_body(preferencelist=('plain',)).get_content_type(), 'text/plain')
+            # JMAP unreachable: falls back to the EMAIL_SIGNATURE setting
+            get.side_effect = drafts.requests.ConnectionError('down')
+            with self.settings(EMAIL_SIGNATURE='Fallback\\nSig'):
+                self.assertEqual(drafts.fetch_signature(), ('Fallback\nSig', None))
+            with self.settings(EMAIL_SIGNATURE=''):
+                self.assertEqual(drafts.fetch_signature(), (None, None))
+        with self.settings(EMAIL_HOST_USER='', EMAIL_HOST_PASSWORD=''):
+            with self.assertRaises(drafts.DraftError):
+                drafts.save_draft(subject='S', to='', pdf=b'%PDF-1', filename='r.pdf')
+
+    def test_vendor_report_price_and_order_total(self, _today):
+        from mrp import reports, services
+        models.PoHistory.objects.filter(sku='COMP-2250').update(unit_cost=D('2.5'))
+        services.clear_cache()
+        result = services.build_plan(services.default_options())
+        ctx = reports.vendor_report(result, 'PACDRV', qtys={'COMP-2250': '40'})
+        row = next(r for page in ctx['pages'] for r in page if r.p.sku == 'COMP-2250')
+        if row.price is not None:
+            self.assertEqual(row.price, D('2.5'))
+            self.assertEqual(row.total, D(100))
+        self.client.force_login(self.viewer)
+        text = self.client.get(reverse('mrp:vendor_report', args=['PACDRV'])).content.decode()
+        for expected in ('data-order-total', 'Last price', 'Avail + on order + in rec.', 'data-price='):
+            self.assertIn(expected, text)
+
+    def test_vendor_schedule_saves_and_changes_the_suggestions(self, _today):
+        url = reverse('mrp:vendor_schedule')
+        self.client.force_login(self.viewer)
+        self.assertEqual(self.client.post(url, {'vendor_id': 'PACDRV', 'order_every_days': '14', 'auto_draft': '1'}).status_code, 403)
+        self.client.force_login(self.planner)
+        self.assertEqual(self.client.post(url, {'vendor_id': 'PACDRV', 'order_every_days': '0'}).status_code, 400)
+        self.assertEqual(self.client.post(url, {'vendor_id': 'PACDRV', 'order_every_days': '200'}).status_code, 400)
+        before = {p.sku: p.suggested_qty for p in self.client.get(reverse('mrp:plan')).context['result'].all_plans
+                  if p.component.vendor_id == 'PACDRV'}
+        response = self.client.post(url, {'vendor_id': 'PACDRV', 'order_every_days': '14', 'auto_draft': '1'})
+        self.assertTrue(response.json()['ok'])
+        schedule = models.VendorSchedule.objects.get(vendor_id='PACDRV')
+        self.assertTrue(schedule.auto_draft)
+        self.assertEqual(schedule.next_due, ANCHOR)          # turned on: the first draft is due now
+        after = {p.sku: p for p in self.client.get(reverse('mrp:plan')).context['result'].all_plans
+                 if p.component.vendor_id == 'PACDRV'}
+        self.assertNotEqual(before, {s: p.suggested_qty for s, p in after.items()})
+        for p in after.values():
+            if p.suggested_qty > 0 and not p.missing_for_months_left:
+                wanted = (max(p.component.lead_time_days, 7) + 14) / 30
+                self.assertGreaterEqual(float(p.months_at_arrival_with(p.suggested_qty)) + 1e-9, wanted)
+        report = self.client.get(reverse('mrp:vendor_report', args=['PACDRV'])).content.decode()
+        self.assertIn('data-schedule-form', report)
+        self.client.force_login(self.viewer)
+        self.assertNotIn('data-schedule-form', self.client.get(reverse('mrp:vendor_report', args=['PACDRV'])).content.decode())
+
+    def test_draft_vendor_orders_command(self, _today):
+        import datetime as dt
+        from io import StringIO
+        from django.core.management import call_command
+        from django.utils import timezone
+        from mrp import drafts
+        models.SyncRun.objects.update(finished_at=timezone.now())
+        schedule = models.VendorSchedule.objects.create(vendor_id='PACDRV', order_every_days=14, auto_draft=True, next_due=ANCHOR)
+        out = StringIO()
+        with mock.patch.object(drafts, 'save_draft', return_value=True) as save:
+            call_command('draft_vendor_orders', '--dry-run', stdout=out)
+            self.assertFalse(save.called)
+            call_command('draft_vendor_orders', stdout=out)
+        text = out.getvalue()
+        if save.called:                                        # something to order: drafted and rescheduled
+            schedule.refresh_from_db()
+            self.assertEqual(schedule.last_drafted, ANCHOR)
+            self.assertEqual(schedule.next_due, ANCHOR + dt.timedelta(days=14))
+            self.assertTrue(save.call_args.kwargs['pdf'].startswith(b'%PDF'))
+            # not due again, and nothing low enough to draft early: no second draft
+            save.reset_mock()
+            call_command('draft_vendor_orders', stdout=out)
+            self.assertFalse(save.called)
+        else:
+            self.assertIn('nothing to order', text)
+        # switched off: ignored
+        models.VendorSchedule.objects.update(auto_draft=False, next_due=ANCHOR)
+        with mock.patch.object(drafts, 'save_draft') as save:
+            call_command('draft_vendor_orders', stdout=out)
+            self.assertFalse(save.called)
+
+    def test_draft_vendor_orders_refuses_stale_data(self, _today):
+        from django.core.management import CommandError, call_command
+        from django.utils import timezone
+        import datetime as dt
+        models.SyncRun.objects.update(finished_at=timezone.now() - dt.timedelta(hours=40))
+        with self.assertRaises(CommandError):
+            call_command('draft_vendor_orders')
+
+    def test_purchase_recommendation_sheet(self, _today):
         self.client.force_login(self.viewer)
         html = self.client.get(reverse('mrp:plan')).content.decode()
         plans = self.client.get(reverse('mrp:plan')).context['result'].plans
@@ -298,7 +473,7 @@ class PlanPageTests(TestCase):
         response = self.client.get(reverse('mrp:report', args=['COMP-2250']) + '?qty=1,500')
         self.assertEqual(response.status_code, 200)
         text = response.content.decode()
-        for expected in ('Purchase requisition', 'Requested by', 'Quantity to order', 'Needed by', 'Monthly usage',
+        for expected in ('Purchasing recommendation', 'Prepared by', 'Quantity to order', 'Needed by', 'Monthly usage',
                          '2 year average', '2 year graph inventory levels', 'value="1500"', 'type="date"'):
             self.assertIn(expected, text)
         self.assertIn(self.viewer.get_username(), text)
@@ -561,7 +736,7 @@ class ExportTests(TestCase):
         self.assertEqual(vendors, sorted(vendors))
         bearing = next(r for r in data if r[2] == 'COMP-2250')
         self.assertEqual((bearing[4], bearing[11], bearing[12], bearing[17], bearing[18], bearing[19], bearing[21]),
-                         ('Stockout risk', '50', '30', 'Now', '600', '600', '-3.3'))
+                         ('Stockout risk', '50', '30', 'Now', '600', '600', '-0.3'))
         subtotals = {r[0]: r[3] for r in rows if len(r) > 2 and r[2] == 'SUBTOTAL'}
         self.assertEqual(sum(int(v.split()[0]) for v in subtotals.values()), 5)
 

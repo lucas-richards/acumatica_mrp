@@ -41,6 +41,7 @@ class Flag(str, Enum):
     PO_LATE = 'po_late'                      # an open PO line is past its promised date
     NO_DEFAULT_VENDOR = 'no_default_vendor'  # the item has vendors but none is marked default
     VENDOR_MISMATCH = 'vendor_mismatch'      # the last PO went to a vendor other than the default
+    VENDOR_FROM_LAST_PO = 'vendor_from_last_po'  # no vendor set up: the last PO's vendor is used for now
 
 
 FLAG_LABELS = {
@@ -53,6 +54,7 @@ FLAG_LABELS = {
     Flag.PO_LATE: 'PO late',
     Flag.NO_DEFAULT_VENDOR: 'No default vendor',
     Flag.VENDOR_MISMATCH: 'Last PO vendor differs from default',
+    Flag.VENDOR_FROM_LAST_PO: 'Temporary: no vendor set up, using the last PO vendor',
 }
 
 
@@ -87,6 +89,8 @@ class ComponentInput:
     lot_size: Optional[Decimal] = None
     last_po_qty: Optional[Decimal] = None
     last_po_date: Optional[dt.date] = None
+    target_months_at_arrival: Optional[Decimal] = None   # vendor on a schedule: months wanted when the order arrives
+    last_po_price: Optional[Decimal] = None      # unit price of the last PO line, per base unit
     on_order_since: Optional[dt.date] = None     # order date of the oldest open PO line
     earliest_promised: Optional[dt.date] = None  # earliest promised date among open PO lines
     issue_demand_per_month: Optional[Decimal] = None   # monthly usage from history (issues; for a purchased finished good, invoices + kit breakdowns instead); None = no history
@@ -94,6 +98,7 @@ class ComponentInput:
     long_term_usage: Optional[Decimal] = None    # average per month over the last 24 months, same measure as usage
     usage_basis: str = 'six'                     # which usage drives the plan: 'six', 'two_year' or 'custom'
     custom_usage: Optional[Decimal] = None       # a usage the planner typed in
+    vendor_from_last_po: bool = False            # vendor taken from the last PO because none is set up
     has_vendor_rows: bool = False                # the item lists at least one vendor
     default_vendor_id: Optional[str] = None      # the vendor marked default in Acumatica; None when none is
     default_vendor_name: Optional[str] = None
@@ -144,7 +149,8 @@ class ComponentPlan:
     demand_in_lead_time: Decimal
     committed: Decimal                       # needed by open orders that have no production order
     supply_position: Decimal
-    months_of_supply: Optional[Decimal]      # None = infinite (no usage)
+    months_of_supply: Optional[Decimal]      # None = infinite (no usage); available + in Receiving only
+    arrival_months: Decimal                  # months until the first open order is promised (lead time when none)
     target_months: Decimal
     needed: Decimal
     suggested_qty: Decimal
@@ -178,11 +184,14 @@ class ComponentPlan:
 
     @property
     def months_at_arrival(self) -> Optional[Decimal]:
-        """Months of inventory left when an order placed today would arrive (after the lead time):
-        (available + on order + in Receiving - lead time x monthly usage) / monthly usage, without the
-        new order. Negative means stock runs out that many months before it could arrive. None when
-        there is no usage."""
-        return self.months_at_arrival_with(Decimal(0))
+        """Months of inventory left when the first open order arrives, on its promised date (the lead time
+        when nothing is promised): (available + in Receiving - monthly usage x months until then) / monthly
+        usage. Open orders are not counted. Negative means stock runs out before it arrives. None when
+        there is no usage (or no promised date and no lead time)."""
+        if self.missing_for_months_left:
+            return None
+        c = self.component
+        return (c.on_hand + c.in_receiving - self.usage_per_month * self.arrival_months) / self.usage_per_month
 
     def months_at_arrival_with(self, order_qty: Decimal) -> Optional[Decimal]:
         """The same, counting an order of this size as arriving: (available + on order + in Receiving +
@@ -211,6 +220,10 @@ class ComponentPlan:
     @property
     def months_at_arrival_with_default(self) -> Optional[Decimal]:
         return self.months_at_arrival_with(self.default_order_qty)
+
+    @property
+    def months_at_arrival_with_suggested(self) -> Optional[Decimal]:
+        return self.months_at_arrival_with(self.suggested_qty)
 
 
 @dataclass

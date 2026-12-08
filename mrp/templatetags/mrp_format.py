@@ -113,17 +113,26 @@ def status_class(status):
 
 @register.simple_tag
 def supply_bar(plan):
-    """Bar fill plus two line positions (percent): the lead time (red) and the reorder point,
-    lead time + cover months. The scale is reorder point x 1.6 so that line always sits at 62.5%."""
+    """Stock bar plus an on-order segment and two line positions (percent): the lead time (red) and the
+    reorder point, lead time + cover months. The scale is reorder point x 1.6 so that line always sits at 62.5%.
+    The stock fill is red whenever it is below the lead time; the orange segment behind it reaches the months
+    of supply once the open orders arrive."""
     scale = plan.target_months * Decimal('1.6')
     if scale <= 0:
         scale = Decimal(1)
+    backordered = plan.component.on_hand < 0
     if plan.months_of_supply is None:
-        fill = Decimal(100)
+        fill = Decimal(0) if backordered else Decimal(100)
     else:
-        fill = min(plan.months_of_supply / scale * 100, Decimal(100))
+        fill = min(max(plan.months_of_supply / scale * 100, Decimal(0)), Decimal(100))
+    below_lead = backordered or (plan.months_of_supply is not None and plan.months_of_supply < plan.lead_time_months)
+    with_order = Decimal(0)
+    if plan.usage_per_month > 0 and plan.component.on_order > 0:
+        with_order = min(max(plan.supply_position / plan.usage_per_month / scale * 100, Decimal(0)), Decimal(100))
     return {
         'fill': f'{_q(fill, 1)}',
+        'below_lead': below_lead,
+        'with_order': f'{_q(with_order, 1)}' if with_order > fill else '',
         'lead': f'{_q(plan.lead_time_months / scale * 100, 1)}',
         'reorder': f'{_q(plan.target_months / scale * 100, 1)}',
     }

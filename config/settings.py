@@ -154,6 +154,17 @@ EMAIL_USE_TLS = env_bool('EMAIL_USE_TLS', False)
 EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', '')
 EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', '')
 EMAIL_TIMEOUT = 30
+# "Draft email" on the reports saves a draft (with the PDF attached) into this mailbox over IMAP,
+# using the same login as the mail settings above
+IMAP_HOST = os.environ.get('IMAP_HOST', 'imap.fastmail.com')
+IMAP_PORT = int(os.environ.get('IMAP_PORT', '993'))
+DRAFTS_FOLDER = os.environ.get('DRAFTS_FOLDER', 'Drafts')
+# The signature on your Fastmail identity is added to the draft. It is read over JMAP with the mailbox login, or
+# with a Fastmail API token (Settings > Privacy & Security > Integrations) if the app password can't. If it still
+# can't be read, EMAIL_SIGNATURE (plain text, \n for new lines) is used.
+JMAP_SESSION_URL = os.environ.get('JMAP_SESSION_URL', 'https://api.fastmail.com/jmap/session')
+FASTMAIL_API_TOKEN = os.environ.get('FASTMAIL_API_TOKEN', '')
+EMAIL_SIGNATURE = os.environ.get('EMAIL_SIGNATURE', '')
 DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', EMAIL_HOST_USER or 'mrp@localhost')
 MRP_REMINDER_TO = env_list('MRP_REMINDER_TO')
 MRP_SITE_URL = os.environ.get('MRP_SITE_URL', 'http://localhost:8001')

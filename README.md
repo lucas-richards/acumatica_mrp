@@ -50,7 +50,21 @@ Everything requires a login. Each user needs one of two groups (they are created
 
 Superusers count as planners. Add users and groups in `/admin/`. Users here are separate from westridgeApp users.
 
-### Inventory level chart
+### Vendor report
+
+Pick a vendor chip and press **Vendor report** to get an A4 report with all of the vendor's items in a single table: what to order first (order quantity starts at the suggestion, 0 for the others, and can be edited), then the rest, lowest months of inventory first. Months when order arrives is shown excluding and including the order quantity, and the including column updates as you type. Each page holds 25 items; longer lists continue on the next page. Print or save it as PDF from the pop-up.
+
+### Scheduled drafts
+
+Open a vendor's report and, as a planner, set **Order every N days** and turn on **Auto-draft** (for example Lifestyles every 14 days). While it is on:
+- The suggested quantity for each item of that vendor leaves (the item's lead time + N days) of inventory when the order arrives. For a 10 day lead time and 14 days that is 0.8 months. Items already above that get 0 and are left out of the draft.
+- `manage.py draft_vendor_orders` (daily in cron, after the sync; see `deploy/cron.example`) saves a draft email with the vendor report PDF when the next order is due, or earlier when an item that needs ordering is below its lead time + 1 week (not more than once a week per vendor). It skips a vendor with nothing to order, refuses to run on data older than 26 hours, and `--dry-run` shows what it would do. Vendors with no schedule are never drafted automatically.
+
+### Draft email
+
+Planners get a **Draft email** button on the vendor report and on the single-item sheet. It builds the report as a PDF (reportlab) and saves a draft with the PDF attached into the Drafts folder of the mailbox set by `EMAIL_HOST_USER` / `EMAIL_HOST_PASSWORD`, over IMAP (`IMAP_HOST`, `IMAP_PORT`, `DRAFTS_FOLDER`). The draft is addressed to the vendor's email from Acumatica when there is one. The message says hi, hopes the vendor is well, points to the attached PDF and invites questions, then adds the signature of your Fastmail identity (Fastmail doesn't add it to drafts saved over IMAP, so the app reads it from your account over JMAP; if that is refused, set `FASTMAIL_API_TOKEN` or paste the text into `EMAIL_SIGNATURE`). Nothing is sent; review and send it from Fastmail. The Fastmail app password must allow IMAP.
+
+## Inventory level chart
 
 The small graph icon next to each SKU opens a panel under the item, titled "2 year graph inventory levels", with the item's inventory level for the last two years as a line chart. For an item that affects finished goods, the panel shows them on the left (the same table as the finished-goods button) and the chart on the right; the icon and the finished-goods button open and close the same panel. The data comes from westridgeApp's planner endpoint (`/planner/json/`, the one the Planner > Inventory Level tab uses), which is served by the same Apache host, so the numbers match that tab. westridgeApp has to be running. Set `MRP_INVENTORY_HISTORY_URL` to a full URL if the endpoint lives elsewhere. Chart.js 4.4.1 is bundled in `static/mrp/` and is only loaded the first time a chart is opened.
 

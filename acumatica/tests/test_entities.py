@@ -217,7 +217,7 @@ class FetchAllTests(unittest.TestCase):
             'order_nbr': 'PO1', 'line_nbr': 1, 'sku': 'C-BOLT', 'vendor_id': 'V1', 'qty_open': D(200),
             'promised_date': dt.date(2026, 11, 15), 'order_date': dt.date(2026, 9, 1)}])
         history = {(r['order_nbr'], r['sku']): r for r in result.data['po_history']}
-        self.assertEqual(history[('PO1', 'C-BOLT')]['qty'], D(300))
+        self.assertNotIn(('PO1', 'C-BOLT'), history)     # still open: not the last order
         self.assertEqual(history[('PO0', 'C-PLATE')]['order_date'], dt.date(2026, 3, 1))
         self.assertNotIn(('PO9', 'C-PLATE'), history)    # closed with nothing received: dropped, not a purchase
         self.assertTrue(any('CRATE' in w and 'PO1' in w for w in result.warnings))
@@ -226,7 +226,7 @@ class FetchAllTests(unittest.TestCase):
         _, client = run()
         po_filter = next(f for _, entity, f in client.calls if entity == 'PurchaseOrder')
         self.assertTrue(po_filter.startswith("Type eq 'Normal' and ("))
-        self.assertIn("Date ge datetimeoffset'2024-10-01T00:00:00Z'", po_filter)
+        self.assertIn("Date ge datetimeoffset'2021-10-01T00:00:00Z'", po_filter)
 
     def test_invoice_demand_for_finished_goods(self):
         result, client = run()
@@ -371,6 +371,31 @@ class FetchAllTests(unittest.TestCase):
         self.assertNotIn('MADE', rows)
         iv = {(r['sku'], r['vendor_id']) for r in result.data['item_vendors']}
         self.assertIn(('KIT-BOX', 'V1'), iv)
+
+    def test_bought_finished_good_that_is_also_a_component_is_a_finished_good(self):
+        records = base_records()
+        for it in records['StockItem']:
+            if it['InventoryID'] == 'C-BOLT':
+                it['ItemType'] = 'Finished Good'
+                it['ReplenishmentParameters'] = [{'Source': 'Purchase'}]
+            if it['InventoryID'] == 'C-PLATE':        # a plain component stays a component
+                it['ItemType'] = 'Component Part'
+        result, _ = run(records)
+        rows = {r['sku']: r for r in result.data['stock_items']}
+        self.assertEqual(rows['C-BOLT']['kind'], 'finished_good')
+        self.assertEqual(rows['C-PLATE']['kind'], 'component')
+
+    def test_item_type_from_the_inquiry_decides_how_a_bought_item_is_planned(self):
+        records = base_records()
+        for name, kind in (('BOUGHT-FG', 'Finished Good'), ('BOUGHT-PART', 'Component Part')):
+            records['StockItem'].append(item(name, vendors=[{'VendorID': 'V1', 'Default': True, 'Active': True}]))
+        records['IN-StockItem'] = [{'InventoryID': 'BOUGHT-FG', 'Type': 'Finished Good', 'PlanningMethod': 'MRP', 'Source': 'Purchase'},
+                                   {'InventoryID': 'BOUGHT-PART', 'Type': 'Component Part', 'PlanningMethod': 'MRP', 'Source': 'Purchase'}]
+        result, _ = run(records)
+        rows = {r['sku']: r for r in result.data['stock_items']}
+        self.assertEqual(rows['BOUGHT-FG']['kind'], 'finished_good')
+        self.assertEqual(rows['BOUGHT-PART']['kind'], 'component')
+        self.assertEqual(rows['BOUGHT-PART']['item_type'], 'Component Part')
 
     def test_quantity_in_receiving(self):
         records = base_records()

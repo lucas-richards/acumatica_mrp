@@ -175,6 +175,8 @@ def plan_component(
         flags.add(Flag.MISSING_LEAD_TIME)
     if not component.vendor_id:
         flags.add(Flag.NO_VENDOR)
+    elif component.vendor_from_last_po:
+        flags.add(Flag.VENDOR_FROM_LAST_PO)
 
     lt_months = lead_time_months(component.lead_time_days)
     # A bought finished good has nothing built from it to show
@@ -201,11 +203,22 @@ def plan_component(
         flags.add(Flag.NO_USAGE)
 
     supply = supply_position(component.on_hand, component.on_order, committed, component.in_receiving)
-    mos = months_of_supply(supply, usage)
+    # Months of supply counts only what is in the building: available + in Receiving (not open orders)
+    stock_now = component.on_hand + component.in_receiving - committed
+    mos = months_of_supply(stock_now, usage)
+    # Months left when the first order arrives: counted up to its promised date (the lead time without one)
+    promised = component.earliest_promised
+    horizon = (Decimal(max((promised - today).days, 0)) / DAYS_PER_MONTH) if promised else lt_months
     target = target_months(component.lead_time_days)
     needed = needed_qty(usage, target, supply)
     suggested = round_up_to_lot(needed, component.lot_size)
-    if suggested > 0:
+    if component.target_months_at_arrival is not None and usage > 0:
+        # A vendor ordered on a schedule: order what leaves exactly the wanted months of inventory when the
+        # order arrives (the inverse of the "months left with this order" figure)
+        stock = component.on_hand + component.on_order + component.in_receiving
+        wanted = usage * (component.target_months_at_arrival + lt_months) - stock
+        suggested = round_up_to_lot(max(wanted, ZERO), component.lot_size)
+    elif suggested > 0:
         # An order is never smaller than the lead time's demand plus 20%, whatever is already in stock
         suggested = max(suggested, round_up_to_lot(minimum_order(usage, lt_months), component.lot_size))
 
@@ -216,7 +229,7 @@ def plan_component(
             flags.add(Flag.NO_PO_HISTORY)
 
     obd = order_by_date(today, supply, usage, component.lead_time_days)
-    status = plan_status(mos, lt_months, target, supply)
+    status = plan_status(months_of_supply(supply, usage), lt_months, target, supply)   # open orders still count here
 
     return ComponentPlan(
         component=component,
@@ -228,6 +241,7 @@ def plan_component(
         committed=committed,
         supply_position=supply,
         months_of_supply=mos,
+        arrival_months=horizon,
         target_months=target,
         needed=needed,
         suggested_qty=suggested,

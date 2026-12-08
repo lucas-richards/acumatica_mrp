@@ -1,10 +1,10 @@
 {% load mrp_format %}
-<article class="sheet" data-history-url="{{ history_url }}" data-sku="{{ p.sku }}" data-stock="{{ p.stock_for_arrival|plain_num }}" data-usage="{{ p.usage_per_month|plain_num }}" data-lead="{{ p.lead_time_months|plain_num }}" data-missing="{{ p.missing_for_months_left }}">
+<article class="sheet"{% if can_draft %} data-draft-url="{% url 'mrp:report_draft' %}" data-can-draft="item"{% endif %} data-history-url="{{ history_url }}" data-sku="{{ p.sku }}" data-stock="{{ p.stock_for_arrival|plain_num }}" data-usage="{{ p.usage_per_month|plain_num }}" data-lead="{{ p.lead_time_months|plain_num }}" data-missing="{{ p.missing_for_months_left }}">
   <header class="sheet-head">
-    <h2>Purchase requisition</h2>
+    <h2>Purchasing recommendation</h2>
     <dl class="sheet-meta">
       <div><dt>Date</dt><dd>{{ today|date:"F j, Y" }}</dd></div>
-      <div><dt>Requested by</dt><dd>{{ requested_by|default:"—" }}</dd></div>
+      <div><dt>Prepared by</dt><dd>{{ requested_by|default:"—" }}</dd></div>
     </dl>
   </header>
 

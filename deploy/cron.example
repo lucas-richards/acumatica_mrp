@@ -10,3 +10,7 @@ MRP=/home/bc/westridgeApp_mrp
 
 # Monday digest at 07:00 for users who clicked "Email me this list every Monday"
 0 7 * * 1 cd $MRP && .venv/bin/python manage.py send_order_reminders --weekly >> $MRP/logs/reminders.log 2>&1
+
+# Draft emails (vendor report PDF, saved in Fastmail Drafts) for vendors on an auto-draft schedule, at 07:15 after the sync:
+# when the next order is due, or early when an item is below its lead time + 1 week. Nothing is sent.
+15 7 * * * cd $MRP && .venv/bin/python manage.py draft_vendor_orders >> $MRP/logs/drafts.log 2>&1

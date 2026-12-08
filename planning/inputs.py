@@ -65,6 +65,14 @@ def resolve_lead_time(
     return None
 
 
+def _target_at_arrival(lead_days: Optional[int], order_every_days: Optional[int]) -> Optional[Decimal]:
+    """Months of inventory wanted when an order arrives from a vendor ordered every N days: the lead time
+    plus the days until the next order, e.g. 10 + 14 days = 0.8 months. None without a schedule or lead time."""
+    if not order_every_days or lead_days is None:
+        return None
+    return (Decimal(max(lead_days, 7)) + Decimal(order_every_days)) / Decimal(30)
+
+
 def build_plan_inputs(
     *,
     stock_items: Iterable[Row],
@@ -82,6 +90,7 @@ def build_plan_inputs(
     fg_history: Optional[Mapping[str, tuple[Decimal, int]]] = None,
     usage_choices: Optional[Mapping[str, tuple[str, Optional[Decimal]]]] = None,
     warning_acks: Optional[Mapping[str, frozenset]] = None,
+    vendor_schedules: Optional[Mapping[str, int]] = None,
 ) -> PlanInputs:
     stock_items = [r for r in stock_items if not is_excluded(r['sku'])]
     on_hand = [r for r in on_hand if not is_excluded(r['sku'])]
@@ -89,6 +98,9 @@ def build_plan_inputs(
     bom = [r for r in bom if not is_excluded(r['fg_sku']) and not is_excluded(r['component_sku'])]
     item_vendors = [r for r in item_vendors if not is_excluded(r['sku'])]
     po_history = [r for r in po_history if not is_excluded(r['sku'])]
+    # An order that is still open or on hold is on order, never the last order
+    open_orders = {r.get('order_nbr') for r in open_po_lines if r.get('order_nbr')}
+    po_history = [r for r in po_history if r.get('order_nbr') not in open_orders]
     vendor_rows = {v['vendor_id']: v for v in vendors}
 
     qty_on_hand: dict[str, Decimal] = defaultdict(Decimal)
@@ -153,6 +165,12 @@ def build_plan_inputs(
         if item['kind'] != COMPONENT and not purchased_fg:
             continue
         vendor_id = iv['vendor_id'] if iv else None
+        # Temporary: an item with no vendor set up is attributed to the vendor of its last PO
+        vendor_assumed = False
+        if not vendor_id:
+            last_any = last_po.get((sku, None))
+            if last_any and last_any.get('vendor_id'):
+                vendor_id, vendor_assumed = last_any['vendor_id'], True
         vendor = vendor_rows.get(vendor_id) if vendor_id else None
         days = resolve_lead_time(
             iv.get('lead_time_days') if iv else None,
@@ -184,6 +202,8 @@ def build_plan_inputs(
             lot_size=lot or to_decimal(item.get('lot_size')),
             last_po_qty=to_decimal(po['qty']) if po else None,
             last_po_date=to_date(po['order_date']) if po else None,
+            target_months_at_arrival=_target_at_arrival(days, (vendor_schedules or {}).get(vendor_id)),
+            last_po_price=to_decimal(po.get('unit_cost')) if po and po.get('unit_cost') is not None else None,
             on_order_since=on_order_since.get(sku),
             earliest_promised=earliest_promised.get(sku),
             issue_demand_per_month=usage,
@@ -194,6 +214,7 @@ def build_plan_inputs(
             last_po_vendor_id=latest_vendor,
             last_po_vendor_name=(vendor_rows.get(latest_vendor) or {}).get('name') if latest_vendor else None,
             has_vendor_rows=bool(rows_for_sku),
+            vendor_from_last_po=vendor_assumed,
             acked_warnings=frozenset((warning_acks or {}).get(sku, ())),
             usage_basis=(usage_choices or {}).get(sku, (BASIS_SIX, None))[0],
             custom_usage=(usage_choices or {}).get(sku, (BASIS_SIX, None))[1],

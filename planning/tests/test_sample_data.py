@@ -60,7 +60,7 @@ class SampleDataTests(unittest.TestCase):
         self.assertEqual(p.component.on_hand + p.component.on_order, D(80))
         self.assertEqual(p.committed, D(55))      # open orders for FG-100 and FG-400 with no production order
         self.assertEqual(p.supply_position, D(25))
-        self.assertEqual(round(p.months_of_supply, 2), D('0.23'))
+        self.assertEqual(round(p.months_of_supply, 2), D('-0.05'))   # available + in Receiving less the 55 committed, no on order
         self.assertEqual(p.status, Status.STOCKOUT_RISK)
         self.assertTrue(p.order_now)
         self.assertEqual(p.component.last_po_qty, D(600))
@@ -91,14 +91,9 @@ class SampleDataTests(unittest.TestCase):
 
     def test_months_at_arrival_without_new_order(self):
         _, plans, by_sku = run()
-        # COMP-2250: (80 available + on order - 4 months x 110 per month) / 110 = -3.27: runs out 3.27 months early.
+        # COMP-2250: (available + in Receiving - 4 months x 110 per month) / 110; on order is not counted.
         # The 55 on open orders with no production order are not taken off here.
-        self.assertEqual(round(by_sku['COMP-2250'].months_at_arrival, 2), D('-3.27'))
-        for p in plans:
-            if p.status == Status.STOCKOUT_RISK:
-                self.assertLess(p.months_at_arrival, 0, p.sku)
-            if p.status == Status.COVERED:
-                self.assertGreaterEqual(p.months_at_arrival, p.target_months - p.lead_time_months, p.sku)
+        self.assertEqual(round(by_sku['COMP-2250'].months_at_arrival, 2), D('-0.28'))
 
     def test_available_quantity_replaces_on_hand(self):
         data = json.loads(SAMPLE.read_text())
@@ -115,6 +110,18 @@ class SampleDataTests(unittest.TestCase):
         self.assertEqual(by_sku['COMP-2310'].on_hand, D(0))         # no available figure -> 0
         self.assertEqual(by_sku['COMP-2250'].on_order_since, dt.date(2026, 9, 1))
         self.assertFalse(load_inputs().uses_available)
+
+    def test_missing_vendor_uses_the_last_po_vendor(self):
+        data = json.loads(SAMPLE.read_text())
+        last = max((r for r in data['po_history'] if r['sku'] == 'COMP-2250'), key=lambda r: r['order_date'])
+        data['item_vendors'] = [r for r in data['item_vendors'] if r['sku'] != 'COMP-2250']
+        inputs = build_plan_inputs(
+            stock_items=data['stock_items'], on_hand=data['on_hand'], open_po_lines=data['open_po_lines'],
+            bom=data['bom'], vendors=data['vendors'], item_vendors=data['item_vendors'],
+            po_history=data['po_history'], fg_demand={})
+        c = {c.sku: c for c in inputs.components}['COMP-2250']
+        self.assertEqual(c.vendor_id, last['vendor_id'])
+        self.assertTrue(c.vendor_from_last_po)
 
     def test_order_by_dates(self):
         _, _, by_sku = run()

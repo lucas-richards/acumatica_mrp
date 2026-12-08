@@ -6,6 +6,7 @@
        hx-get="{{ plan_url }}{{ q }}" hx-target="#plan-content" hx-push-url="true" hx-indicator="#plan-loading, #plan-content"
        {% if vid == options.vendor_id|default_if_none:'' %}aria-current="true"{% endif %}>{{ name }}{% if count is not None %}<span class="chip-count" title="{{ count }} item{{ count|pluralize }} to order"><span class="visually-hidden">{{ count }} item{{ count|pluralize }} to order</span><span aria-hidden="true">{{ count }}</span></span>{% endif %}</a>
     {% endfor %}
+    {% if options.vendor_id %}<button type="button" class="btn btn-outline btn-small vendor-report-btn" data-vendor-report-url="{% url 'mrp:vendor_report' options.vendor_id %}{{ query }}" title="One page report for this vendor (print or PDF)">Vendor report</button>{% endif %}
   </div>
 </section>
 
@@ -16,18 +17,18 @@
     <table class="plan-table">
       <thead>
         <tr>
-          <th scope="col">Item
+          <th scope="col"><span class="has-tip" tabindex="0" data-tip="Component SKU and description, with its vendor.">Item</span>
             <input type="search" class="col-filter" data-filter="item" placeholder="SKU or description" autocomplete="off" aria-label="Filter by SKU or description">
           </th>
-          <th scope="col">Impact</th>
-          <th scope="col" class="num has-tip" tabindex="0" data-tip="Monthly usage, 2 years&#10;Click a usage value to plan this item with it.&#10;The same measure as the usage over {{ settings.demand_window_months }} months, averaged over the last 24 full months, with how many of those months had any use. Close to usage per month means steady use; far apart means it comes in bursts.">Mo usage (2 year)</th>
-          <th scope="col" class="num has-tip" tabindex="0" data-tip="Usage per month&#10;The average of the last {{ settings.demand_window_months }} months of inventory issues (lines of type Issue, not direct sales). For a bought finished good: invoices + kit breakdowns.">Mo usage ({{ settings.demand_window_months }} months)</th>
-          <th scope="col" class="num has-tip" tabindex="0" data-tip="Custom monthly usage&#10;Type any monthly usage you want. Typing one makes it the usage in use; click another usage to switch back. The usage in use (highlighted) drives months of supply, status, the suggested quantity and the months left.">Mo usage (custom)</th>
-          <th scope="col">Lead time</th>
-          <th scope="col" class="num">{{ stock_label }}</th>
-          <th scope="col" class="num">On order</th>
-          <th scope="col" class="num has-tip" tabindex="0" data-tip="In Receiving&#10;Received but still in the receiving location, so not in the {{ stock_label|lower }} quantity. It counts as supply.">In Receiving</th>
-          <th scope="col"><span class="has-tip" tabindex="0" data-tip="Months of supply&#10;Supply ÷ usage per month. Shows Back ordered when the {{ stock_label|lower }} quantity is negative.&#10;Supply = {{ stock_label|lower }} + on order + in Receiving − quantity on open orders that have no production order.">Months of supply</span>
+          <th scope="col"><span class="has-tip" tabindex="0" data-tip="Finished goods that use this component. Click to see them.">Impact</span></th>
+          <th scope="col" class="num"><span class="has-tip" tabindex="0" data-tip="Issues per month, averaged over the last 24 months. Click a value to plan with it.">Mo usage (2 year)</span></th>
+          <th scope="col" class="num"><span class="has-tip" tabindex="0" data-tip="Issues per month, averaged over the last {{ settings.demand_window_months }} months (invoices + kit breakdowns for a bought finished good).">Mo usage ({{ settings.demand_window_months }} months)</span></th>
+          <th scope="col" class="num"><span class="has-tip" tabindex="0" data-tip="Type your own monthly usage. The highlighted usage is the one used for planning.">Mo usage (custom)</span></th>
+          <th scope="col"><span class="has-tip" tabindex="0" data-tip="Days from ordering to receiving: item vendor, then vendor, lead time.">Lead time</span></th>
+          <th scope="col" class="num"><span class="has-tip" tabindex="0" data-tip="{{ stock_label }} quantity in Acumatica.">{{ stock_label }}</span></th>
+          <th scope="col" class="num"><span class="has-tip" tabindex="0" data-tip="Sum of all open and on hold orders (qty still to receive).">On order</span></th>
+          <th scope="col" class="num"><span class="has-tip" tabindex="0" data-tip="Received, still in the receiving location (REC-INS).">In Receiving</span></th>
+          <th scope="col"><span class="has-tip" tabindex="0" data-tip="({{ stock_label }} + in Receiving) / monthly usage">Months of supply</span>
             <select class="col-filter" data-filter="status" aria-label="Filter by status">
               <option value="">All</option>
               <option value="Stockout risk">Stockout risk</option>
@@ -36,10 +37,10 @@
               <option value="back ordered">Back ordered</option>
             </select>
           </th>
-          <th scope="col" class="num has-tip" tabindex="0" data-tip="Order qty and suggested&#10;The box starts at the last order quantity once the item is ready to order, otherwise 0.&#10;Suggested = usage × reorder point − supply, rounded up to the lot size, and never less than 1.2 × usage × lead time (the lead time's demand plus 20%).&#10;Reorder point = lead time (at least 7 days) + time to prepare the order, a third of the lead time and at least 7 days.">Order qty</th>
-          <th scope="col" class="num">Last order</th>
-          <th scope="col" class="num has-tip" tabindex="0" data-tip="Months left when an order arrives&#10;(Available + on order + in Receiving − lead time × monthly usage) ÷ monthly usage. Negative means it runs out before the order could arrive.">Months left when an order arrives</th>
-          <th scope="col" class="num has-tip" tabindex="0" data-tip="Months left with this order&#10;(Available + on order + in Receiving + the order quantity in the box − lead time × monthly usage) ÷ monthly usage. Changes as you type.">Months left with this order</th>
+          <th scope="col" class="num"><span class="has-tip" tabindex="0" data-tip="What you want to order. Suggested = usage x reorder point - (all stock + on order), min 1.2 x lead time demand.">Order qty</span></th>
+          <th scope="col" class="num"><span class="has-tip" tabindex="0" data-tip="Qty and date of the last completed or closed order.">Last order</span></th>
+          <th scope="col" class="num"><span class="has-tip" tabindex="0" data-tip="({{ stock_label }} + in Receiving - monthly usage x months until the first order is promised) / monthly usage. On order is not counted.">Months left when an order arrives</span></th>
+          <th scope="col" class="num"><span class="has-tip" tabindex="0" data-tip="({{ stock_label }} + on order + in Receiving + order qty - lead time x monthly usage) / monthly usage">Months left with this order</span></th>
         </tr>
       </thead>
       <tbody>

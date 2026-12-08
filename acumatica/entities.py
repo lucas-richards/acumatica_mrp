@@ -30,7 +30,8 @@ from .rest import AcumaticaError, AcumaticaPermissionError
 
 log = logging.getLogger('acumatica')
 
-OPEN_PO_STATUSES = ('Open', 'Pending Printing', 'Pending Email')
+OPEN_PO_STATUSES = ('Open', 'On Hold', 'Pending Printing', 'Pending Email')
+LAST_PO_STATUSES = ('Completed', 'Closed')     # only finished orders count as the last order
 STOCK_PO_LINE_TYPES = ('Goods for IN', 'Goods for Inventory', 'Goods for Manufacturing', 'Goods for SO')
 INVOICE_STATUSES = ('Open', 'Closed')
 OPEN_PRODUCTION_STATUSES = ('Planned', 'Released', 'In Process')
@@ -56,6 +57,7 @@ class FetchOptions:
     today: dt.date
     demand_sources: list[str]
     po_history_months: int = 24
+    last_po_months: int = 60                 # how far back to look for an item's last purchase order
     shipment_months: int = 25      # 24 full months of history plus the current one
     sales_order_types: tuple[str, ...] = ('SO',)
     available_gi: str = 'LR-Available Qty'
@@ -268,12 +270,12 @@ def fetch_available(client: Client, gi_name: str, warnings: list[str]) -> Option
 
 
 def fetch_item_planning(client: Client, gi_name: str, warnings: list[str]) -> Optional[dict[str, dict[str, str]]]:
-    """Planning method and replenishment source of each stock item as shown on the Inventory Planning
-    settings, from a Generic Inquiry with InventoryID, PlanningMethod and Source columns. The REST API
+    """Item type, planning method and replenishment source of each stock item as shown in Acumatica, from a
+    Generic Inquiry with InventoryID, Type, PlanningMethod and Source columns. The REST API
     cannot report these correctly (it shows MRP as None), so this is the source of truth. None if the
     GI can't be read; the planner then falls back to the API source and does not use the planning method."""
     try:
-        rows = client.generic_inquiry(gi_name, select=['InventoryID', 'PlanningMethod', 'Source'])
+        rows = client.generic_inquiry(gi_name, select=['InventoryID', 'Type', 'PlanningMethod', 'Source'])
     except AcumaticaError as exc:
         warnings.append(f'Planning method and source could not be read from GI {gi_name!r} ({exc}); '
                         'the source comes from the replenishment class and the planning method is not used.')
@@ -282,7 +284,8 @@ def fetch_item_planning(client: Client, gi_name: str, warnings: list[str]) -> Op
     for row in rows:
         sku = (row.get('InventoryID') or '').strip()
         if sku:
-            planning[sku] = {'planning_method': (row.get('PlanningMethod') or '').strip(),
+            planning[sku] = {'type': (row.get('Type') or '').strip(),
+                             'planning_method': (row.get('PlanningMethod') or '').strip(),
                              'source': (row.get('Source') or '').strip()}
     return planning
 
@@ -394,8 +397,24 @@ def fetch_all(client: Client, options: FetchOptions) -> FetchResult:
               if sku not in relevant and source_of(sku) in ('Purchase', '')
               and any((vd.get('VendorID') or '').strip() and vd.get('Active') is not False
                       for vd in item.get('VendorDetails') or [])}
-    parents |= bought
+    def type_of(sku: str) -> str:
+        # The Type column of the stock item inquiry (Finished Good, Component Part, Subassembly)
+        return item_planning.get(sku, {}).get('type') or (items[sku].get('ItemType') or '')
+
+    # Of the bought items in no BOM only finished goods are sold as they are bought (invoices + kit
+    # assemblies); a component part or subassembly stays a component and is planned from issues
+    bought_fg = {sku for sku in bought if type_of(sku) in ('Finished Good', '')}
+    parents |= bought_fg
+    components |= bought - bought_fg
     relevant |= bought
+    # A bought item whose item type is Finished Good is sold as it is bought, even when it also goes into
+    # other BOMs (a bulk case that is broken down into kits): its demand is invoices + kit assemblies,
+    # not inventory issues, so it is a finished good here and not a component
+    sold_as_bought = {sku for sku in relevant - parents
+                      if type_of(sku) == 'Finished Good' and source_of(sku) == 'Purchase'
+                      and any((vd.get('VendorID') or '').strip() and vd.get('Active') is not False
+                              for vd in items[sku].get('VendorDetails') or [])}
+    parents |= sold_as_bought
 
     available = fetch_available(client, options.available_gi, warnings)
     receiving = fetch_receiving(client, options.receiving_gi, options.receiving_location, warnings)
@@ -408,7 +427,7 @@ def fetch_all(client: Client, options: FetchOptions) -> FetchResult:
         'lot_size': None,
         'qty_available': None if available is None else available.get(sku, Decimal(0)),
         'qty_receiving': None if receiving is None else receiving.get(sku, Decimal(0)),
-        'item_type': items[sku].get('ItemType') or '',
+        'item_type': type_of(sku),
         'replenishment_source': source_of(sku),
         'planning_method': item_planning.get(sku, {}).get('planning_method', ''),
     } for sku in sorted(relevant)]
@@ -452,13 +471,13 @@ def fetch_all(client: Client, options: FetchOptions) -> FetchResult:
                             select=['VendorID', 'VendorName', 'Status', 'LeadTimedays'])]
 
     # 4. Purchase orders: open lines and history
-    since = months_ago(today, options.po_history_months)
+    since = months_ago(today, options.last_po_months)
     pos = client.fetch(
         'default', 'PurchaseOrder',
         filter=f"Type eq 'Normal' and ({any_of('Status', OPEN_PO_STATUSES)[1:-1]} or Date ge {odata_date(since)})",
         expand=['Details'],
         select=['OrderNbr', 'Type', 'Status', 'Date', 'VendorID', 'Details/LineNbr', 'Details/LineType',
-                'Details/InventoryID', 'Details/UOM', 'Details/OrderQty', 'Details/QtyOnReceipts',
+                'Details/InventoryID', 'Details/UOM', 'Details/OrderQty', 'Details/UnitCost', 'Details/QtyOnReceipts',
                 'Details/Promised', 'Details/Completed', 'Details/Cancelled'])
     data['open_po_lines'], data['po_history'] = [], []
     for po in pos:
@@ -483,10 +502,13 @@ def fetch_all(client: Client, options: FetchOptions) -> FetchResult:
                     })
             # A line closed (Completed) with nothing received was dropped, not bought: it is not the last PO
             dropped = bool(line.get('Completed')) and not (line.get('QtyOnReceipts') or 0)
-            if status != 'Canceled' and not line.get('Cancelled') and not dropped and order_date and order_date >= since:
+            if status in LAST_PO_STATUSES and not line.get('Cancelled') and not dropped and order_date and order_date >= since:
+                # Unit cost is per the line's unit of measure; keep it per base unit like the quantities
+                per_unit, cost = units.qty(sku, 1, line.get('UOM')), dec(line.get('UnitCost'))
                 data['po_history'].append({
                     'sku': sku, 'vendor_id': po.get('VendorID'), 'order_nbr': po.get('OrderNbr'),
                     'order_date': order_date, 'qty': qty,
+                    'unit_cost': cost / per_unit if cost is not None and per_unit else None,
                 })
 
     # 5. Finished-good demand

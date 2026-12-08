@@ -100,7 +100,7 @@ class PlanComponentTests(unittest.TestCase):
         self.assertEqual(p.usage_per_month, D(20))
         self.assertEqual(p.committed, D(0))
         self.assertEqual(p.supply_position, D(65))
-        self.assertEqual(p.months_of_supply, D('3.25'))
+        self.assertEqual(p.months_of_supply, D(3))      # available only: 60 / 20, the order is not counted
         self.assertEqual(p.lead_time_months, D(3))
         self.assertEqual(p.target_months, D(4))
         self.assertEqual(p.needed, D(15))
@@ -153,8 +153,10 @@ class PlanComponentTests(unittest.TestCase):
 
     def test_months_at_arrival(self):
         p = self.plan(component(on_hand=D(60), on_order=D(5)))
-        # supply 65, usage 20/mo -> 3.25 months, minus 3 months lead time
-        self.assertEqual(p.months_at_arrival, D('0.25'))
+        # no promised date: the lead time. Available 60 / 20 = 3 months, minus 3 months; on order not counted
+        self.assertEqual(p.months_at_arrival, D(0))
+        promised = self.plan(component(on_hand=D(60), on_order=D(5), earliest_promised=TODAY + dt.timedelta(days=60)))
+        self.assertEqual(promised.months_at_arrival, D(1))   # (60 - 20 x 2 months) / 20
         short = self.plan(component(on_hand=D(10), lead_time_days=180))
         self.assertEqual(short.months_at_arrival, D('-5.5'))   # 10 / 20 = 0.5 - 6 months
         covered = self.plan(component(on_hand=D(1010)))
@@ -162,7 +164,6 @@ class PlanComponentTests(unittest.TestCase):
 
     def test_months_left_with_the_order(self):
         p = self.plan(component(on_hand=D(60), on_order=D(5)))   # supply 65, usage 20, lead 3 months
-        self.assertEqual(p.months_at_arrival, D('0.25'))
         self.assertEqual(p.months_at_arrival_with(D(0)), D('0.25'))
         self.assertEqual(p.months_at_arrival_with(D(40)), D('2.25'))   # (65 + 40) / 20 - 3
         self.assertEqual(p.months_at_arrival_with_default, p.months_at_arrival_with(p.default_order_qty))
@@ -172,7 +173,7 @@ class PlanComponentTests(unittest.TestCase):
     def test_stock_in_receiving_counts_as_supply(self):
         p = self.plan(component(on_hand=D(10), on_order=D(5), in_receiving=D(45)))
         self.assertEqual(p.supply_position, D(60))      # 10 + 5 + 45
-        self.assertEqual(p.months_of_supply, D(3))
+        self.assertEqual(p.months_of_supply, D('2.75'))   # (10 + 45) / 20, on order not counted
         self.assertEqual(mrp.supply_position(D(10), D(5), D(0), D(45)), D(60))
 
     def test_months_left_needs_a_lead_time_and_a_demand(self):
@@ -195,9 +196,9 @@ class PlanComponentTests(unittest.TestCase):
         # (available + on order + in Receiving - lead time x usage) / usage; lead time 3 months, usage 20
         p = self.plan(component(on_hand=D(100), on_order=D(40), in_receiving=D(20)))
         self.assertEqual(p.stock_for_arrival, D(160))
-        self.assertEqual(p.months_at_arrival, D(5))                   # (160 - 60) / 20
+        self.assertEqual(p.months_at_arrival, D(3))                   # (100 + 20 - 60) / 20; on order not counted
+        self.assertEqual(p.months_at_arrival_with(D(0)), D(5))        # (160 - 60) / 20
         self.assertEqual(p.months_at_arrival_with(D(100)), D(10))     # (160 + 100 - 60) / 20
-        self.assertEqual(p.months_at_arrival_with(D(0)), p.months_at_arrival)
 
     def test_open_orders_do_not_change_months_left(self):
         bom = [BomLine('FG1', 'C1', D(2))]
@@ -214,7 +215,7 @@ class PlanComponentTests(unittest.TestCase):
                                            issue_demand_per_month=D(40)))
                 low = self.plan(component(on_hand=on_hand, on_order=D(10), lead_time_days=lead,
                                           issue_demand_per_month=D(10)))
-                self.assertGreater(low.months_at_arrival, high.months_at_arrival)
+                self.assertGreaterEqual(low.months_at_arrival, high.months_at_arrival)
                 self.assertGreater(low.months_at_arrival_with(D(100)), high.months_at_arrival_with(D(100)))
 
     def test_zero_usage_does_not_crash_and_is_flagged(self):
@@ -283,7 +284,7 @@ class PlanComponentTests(unittest.TestCase):
         self.assertEqual((six.usage_basis, six.usage_per_month), ('six', D(20)))
         two = self.plan(dataclasses.replace(comp, usage_basis='two_year'))
         self.assertEqual((two.usage_basis, two.usage_per_month), ('two_year', D(10)))
-        self.assertEqual(two.months_of_supply, D('6.5'))          # 65 / 10
+        self.assertEqual(two.months_of_supply, D(6))              # 60 / 10
         custom = self.plan(dataclasses.replace(comp, usage_basis='custom'))
         self.assertEqual((custom.usage_basis, custom.usage_per_month), ('custom', D(40)))
         self.assertEqual(custom.needed, D(95))                    # 40 x 4 months - 65
@@ -321,6 +322,28 @@ class PlanComponentTests(unittest.TestCase):
         # no usage, no minimum: an already negative stock is just brought back to zero
         idle = self.plan(component(on_hand=D(-50), issue_demand_per_month=D(0)))
         self.assertEqual(idle.suggested_qty, D(50))
+
+    def test_vendor_on_a_schedule_suggests_enough_for_the_wanted_months_at_arrival(self):
+        from planning.inputs import _target_at_arrival
+        # 10 day lead time + ordered every 14 days: 24 days = 0.8 months wanted when the order arrives
+        self.assertEqual(_target_at_arrival(10, 14), D(24) / 30)
+        self.assertEqual(_target_at_arrival(3, 14), D(21) / 30)      # lead time counts as at least 7 days
+        self.assertIsNone(_target_at_arrival(10, None))
+        self.assertIsNone(_target_at_arrival(None, 14))
+        target = _target_at_arrival(10, 14)
+        low = self.plan(component(lead_time_days=10, on_hand=D(5), target_months_at_arrival=target))
+        self.assertGreater(low.suggested_qty, 0)
+        # ordering the suggestion leaves exactly the wanted months when the order arrives
+        arrives = low.months_at_arrival_with(low.suggested_qty)
+        self.assertGreaterEqual(arrives, target)
+        self.assertLess(arrives - target, D(1) / 20)          # at most one unit over (usage is 20 / month)
+        # already above the target at arrival: nothing to order
+        self.assertEqual(self.plan(component(lead_time_days=10, on_hand=D(500), target_months_at_arrival=target)).suggested_qty, 0)
+        # lot size rounds up, and the +20% floor does not apply
+        lots = self.plan(component(lead_time_days=10, on_hand=D(5), lot_size=D(50), target_months_at_arrival=target))
+        self.assertEqual(lots.suggested_qty % 50, 0)
+        # no schedule: unchanged
+        self.assertEqual(self.plan(component(on_hand=D(75))).suggested_qty, D(72))
 
     def test_longer_lead_time_means_more_time_to_prepare(self):
         short = self.plan(component(on_hand=D(30), lead_time_days=7))

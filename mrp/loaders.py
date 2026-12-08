@@ -96,7 +96,7 @@ DATASETS: dict[str, tuple[type, dict[str, tuple[Any, bool]]]] = {
         'lead_time_days': (_int, False), 'lot_size': (_decimal, False)}),
     'po_history': (models.PoHistory, {
         'sku': (_str, True), 'vendor_id': (_str, True), 'order_nbr': (_str, True), 'order_date': (_date, True),
-        'qty': (_decimal, True)}),
+        'qty': (_decimal, True), 'unit_cost': (_decimal, False)}),
     'last_production': (models.LastProduction, {
         'sku': (_str, True), 'qty': (_decimal, True), 'run_date': (_date, True)}),
     'demand': (models.DemandBucket, {

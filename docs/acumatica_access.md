@@ -38,7 +38,9 @@ The Forecast screen (AM202000) is not available to this user, so the **forecast*
 
 Only items that appear in a BOM are kept.
 
-**Planning method and source.** Both come from the Generic Inquiry **IN-StockItem** over OData (columns `InventoryID`, `PlanningMethod`, `Source`; change the name with `ACUMATICA_ITEM_PLANNING_GI`), because the REST API cannot report them correctly (it shows MRP as None). If the inquiry can't be read, the sync records a warning, takes the source from the item's warehouse and replenishment class settings, and does not use the planning method.
+**Planning method and source.** Both come from the Generic Inquiry **IN-StockItem** over OData (columns `InventoryID`, `Type`, `PlanningMethod`, `Source`; change the name with `ACUMATICA_ITEM_PLANNING_GI`), because the REST API cannot report them correctly (it shows MRP as None). If the inquiry can't be read, the sync records a warning, takes the source from the item's warehouse and replenishment class settings, and does not use the planning method.
+
+**Item type.** The `Type` column of that inquiry (Finished Good, Component Part, Subassembly) decides how a bought item is planned: a Finished Good with Source = Purchase and a vendor is sold as it is bought, so its demand is invoices plus kit assemblies even if it is also in other BOMs; a Component Part or Subassembly is planned from inventory issues.
 
 **Purchased or manufactured.** The Source on each stock item decides whether an item belongs on the purchasing plan. Items made in-house, meaning Manufacturing or Kit Assembly, belong on the production planning screen and are left off:
 - **Manufacturing**: made in-house, so it is left off the purchasing plan.

@@ -277,7 +277,7 @@ function updateWithOrder(event) {
     var adjusted = row.qty || [];
     var rawValues = row.raw_qty || adjusted;
     var spikes = (row.adjustments || []).length;
-    // On the printed requisition the axis text is black and bold so it stays readable on paper
+    // On the printed recommendation the axis text is black and bold so it stays readable on paper
     var onSheet = !!pane.closest('.sheet');
     var tick = onSheet ? '#000' : '#666', grid = onSheet ? 'rgba(0,0,0,.25)' : 'rgba(0,0,0,.1)';
     var tickFont = onSheet ? {weight: '600', size: 11} : {};
@@ -317,7 +317,7 @@ function updateWithOrder(event) {
     }
   }
 
-  // A dashed horizontal line at the quantity typed in the requisition's order box
+  // A dashed horizontal line at the quantity typed in the recommendation's order box
   window.setOrderLine = function (pane) {
     var chart = pane && pane._chart, box = pane && pane.closest('.sheet') && pane.closest('.sheet').querySelector('[data-report-qty]');
     if (!chart || !box || chart.data.datasets.length < 2) { return; }
@@ -364,7 +364,7 @@ function updateWithOrder(event) {
   });
 }());
 
-// Purchase requisition: an A4 sheet in a pop-up. The report icon on a row loads it; Print and Download PDF
+// Purchasing recommendation: an A4 sheet in a pop-up. The report icon on a row loads it; Print and Download PDF
 // both use the browser's print dialog (choose "Save as PDF" there), and only the sheet is printed.
 (function () {
   var dialog = null;
@@ -372,12 +372,36 @@ function updateWithOrder(event) {
   function build() {
     dialog = document.createElement('dialog');
     dialog.id = 'report-dialog';
-    dialog.setAttribute('aria-label', 'Purchase requisition');
+    dialog.setAttribute('aria-label', 'Purchasing recommendation');
     dialog.innerHTML = '<div class="report-bar"><button type="button" class="btn btn-small" data-report-print>Print</button>' +
       '<button type="button" class="btn btn-outline btn-small" data-report-pdf>Download PDF</button>' +
+      '<button type="button" class="btn btn-outline btn-small" data-report-draft hidden>Draft email</button>' +
+      '<span class="report-status" role="status" aria-live="polite"></span>' +
       '<button type="button" class="btn btn-outline btn-small" data-report-close>Close</button></div>' +
       '<div class="report-body" data-report-body></div>';
     document.body.appendChild(dialog);
+  }
+
+  // Vendor page: months left with the order for one item row
+  function updateLine(line, box) {
+    var cell = line.querySelector('[data-report-with]');
+    if (!cell || line.dataset.missing) { return; }
+    var qty = parseFloat(String(box.value).replace(/,/g, '')) || 0;
+    var usage = parseFloat(line.dataset.usage), lead = parseFloat(line.dataset.lead), stock = parseFloat(line.dataset.stock);
+    if (!usage) { return; }
+    cell.textContent = (Math.round((stock + qty - usage * lead) / usage * 10) / 10).toFixed(1);
+  }
+
+  // Vendor page: the order total (quantity x last PO price, items without a price count as 0) follows the quantities
+  function updateTotal() {
+    var total = 0;
+    dialog.querySelectorAll('tr[data-sku]').forEach(function (line) {
+      var price = parseFloat(line.dataset.price), box = line.querySelector('[data-report-qty]');
+      var qty = box ? parseFloat(String(box.value).replace(/,/g, '')) || 0 : 0;
+      if (price) { total += qty * price; }
+    });
+    var text = '$' + total.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    dialog.querySelectorAll('[data-order-total]').forEach(function (el) { el.textContent = text; });
   }
 
   function updateWith(sheet) {
@@ -391,15 +415,85 @@ function updateWithOrder(event) {
     cell.textContent = (Math.round(months * 10) / 10).toFixed(1) + ' mo';
   }
 
+  function csrfToken() {
+    // The page already carries the token for htmx (the cookie here is not named csrftoken)
+    try { return JSON.parse(document.body.getAttribute('hx-headers') || '{}')['X-CSRFToken'] || ''; } catch (e) { return ''; }
+  }
+
+  // "Draft email": the server builds the PDF from what is on the sheet and saves it as a draft in the mailbox
+  function saveDraft(button) {
+    var sheet = dialog.querySelector('.sheet');
+    var status = dialog.querySelector('.report-status');
+    if (!sheet || !sheet.dataset.draftUrl) { return; }
+    var form = new FormData();
+    form.append('kind', sheet.dataset.canDraft);
+    form.append('key', sheet.dataset.sku);
+    if (sheet.dataset.canDraft === 'vendor') {
+      var qtys = {};
+      dialog.querySelectorAll('tr[data-sku]').forEach(function (line) {
+        var box = line.querySelector('[data-report-qty]');
+        if (box) { qtys[line.dataset.sku] = String(box.value).replace(/,/g, ''); }
+      });
+      form.append('qtys', JSON.stringify(qtys));
+    } else {
+      form.append('qty', String(sheet.querySelector('[data-report-qty]').value).replace(/,/g, ''));
+      form.append('needed_by', sheet.querySelector('[data-report-date]').value);
+      var pane = sheet.querySelector('[data-history-pane]');
+      if (pane && pane._chart) { form.append('chart', pane._chart.canvas.toDataURL('image/png')); }
+    }
+    button.disabled = true;
+    status.classList.remove('is-error');
+    status.textContent = 'Saving the draft\u2026';
+    fetch(sheet.dataset.draftUrl + (location.search || ''), {
+      method: 'POST', body: form, credentials: 'same-origin', headers: {'X-CSRFToken': csrfToken()}
+    }).then(function (r) {
+      return r.json().catch(function () { return {ok: false, message: 'HTTP ' + r.status}; });
+    }).then(function (data) {
+      status.textContent = data.message || '';
+      status.classList.toggle('is-error', !data.ok);
+      button.disabled = false;
+    }).catch(function (error) {
+      status.textContent = 'Could not save the draft (' + error.message + ').';
+      status.classList.add('is-error');
+      button.disabled = false;
+    });
+  }
+
+  // Vendor schedule (planners): save, then reload the report because the suggested quantities change
+  document.addEventListener('submit', function (event) {
+    var form = event.target.closest && event.target.closest('[data-schedule-form]');
+    if (!form) { return; }
+    event.preventDefault();
+    var status = form.querySelector('.schedule-status');
+    status.classList.remove('is-error');
+    status.textContent = 'Saving\u2026';
+    var data = new FormData(form);
+    if (!form.querySelector('[name=auto_draft]').checked) { data.set('auto_draft', '0'); }
+    fetch(form.dataset.url, {method: 'POST', body: data, credentials: 'same-origin', headers: {'X-CSRFToken': csrfToken()}})
+      .then(function (r) { return r.json().catch(function () { return {ok: false, message: 'HTTP ' + r.status}; }); })
+      .then(function (result) {
+        if (result.ok && dialog._opener) { dialog._opener.click(); return; }   // reopen with the new quantities
+        status.textContent = result.message || '';
+        status.classList.add('is-error');
+      })
+      .catch(function (error) { status.textContent = 'Could not save (' + error.message + ').'; status.classList.add('is-error'); });
+  });
+
   document.addEventListener('click', function (event) {
-    var open = event.target.closest('[data-report-url]');
+    var open = event.target.closest('[data-report-url], [data-vendor-report-url]');
     if (open) {
       if (!dialog) { build(); }
+      dialog._opener = open;
       var row = open.closest('tr');
       var qtyBox = row && row.querySelector('[name="qty"]');
-      var url = open.dataset.reportUrl + (location.search || '');
-      var qty = qtyBox ? String(qtyBox.value).replace(/,/g, '') : '';
-      url += (url.indexOf('?') === -1 ? '?' : '&') + 'qty=' + encodeURIComponent(qty);
+      var url;
+      if (open.dataset.vendorReportUrl) {
+        url = open.dataset.vendorReportUrl;                 // the vendor page: quantities start at the suggestions
+      } else {
+        url = open.dataset.reportUrl + (location.search || '');
+        var qty = qtyBox ? String(qtyBox.value).replace(/,/g, '') : '';
+        url += (url.indexOf('?') === -1 ? '?' : '&') + 'qty=' + encodeURIComponent(qty);
+      }
       var body = dialog.querySelector('[data-report-body]');
       body.innerHTML = '<p class="muted report-loading">Loading…</p>';
       if (!dialog.open) { dialog.showModal(); }
@@ -409,28 +503,33 @@ function updateWithOrder(event) {
       }).then(function (html) {
         body.innerHTML = html;
         var sheet = body.querySelector('.sheet');
-        updateWith(sheet);
+        if (!sheet.classList.contains('sheet-vendor-report')) { updateWith(sheet); }
+        var draft = dialog.querySelector('[data-report-draft]');
+        if (draft) { draft.hidden = !sheet.dataset.canDraft; draft.disabled = false; draft.textContent = 'Draft email'; }
+        dialog.querySelector('.report-status').textContent = '';
         var pane = body.querySelector('[data-history-pane]');
-        if (pane) {
+        if (pane && sheet) {
           pane.dataset.historyUrl = sheet.dataset.historyUrl;
           var host = document.querySelector('[data-chart-js]');
           pane._host = {dataset: {historyUrl: sheet.dataset.historyUrl, chartJs: host ? host.dataset.chartJs : ''}};
           if (window.openHistory) { window.openHistory(pane); }
         }
       }).catch(function (error) {
-        body.innerHTML = '<p class="history-note is-error">Could not load the requisition (' + error.message + ').</p>';
+        body.innerHTML = '<p class="history-note is-error">Could not load the recommendation (' + error.message + ').</p>';
       });
       return;
     }
     if (!dialog) { return; }
     if (event.target.closest('[data-report-close]')) { dialog.close(); }
+    var draftBtn = event.target.closest('[data-report-draft]');
+    if (draftBtn) { saveDraft(draftBtn); return; }
     var print = event.target.closest('[data-report-print]');
     var pdf = event.target.closest('[data-report-pdf]');
     if (print || pdf) {
       var sheet = dialog.querySelector('.sheet');
       var oldTitle = document.title;
       if (pdf && sheet) {
-        document.title = 'Purchase requisition ' + sheet.dataset.sku + ' ' + new Date().toISOString().slice(0, 10);
+        document.title = sheet.dataset.vendorName || ('Purchasing recommendation ' + sheet.dataset.sku + ' ' + new Date().toISOString().slice(0, 10));
       }
       window.addEventListener('afterprint', function restore() {
         document.title = oldTitle;
@@ -440,6 +539,8 @@ function updateWithOrder(event) {
     }
   });
   document.addEventListener('input', function (event) {
-    if (event.target.matches && event.target.matches('[data-report-qty]')) { updateWith(event.target.closest('.sheet')); }
+    if (!event.target.matches || !event.target.matches('[data-report-qty]')) { return; }
+    var line = event.target.closest('tr[data-stock]');
+    if (line) { updateLine(line, event.target); updateTotal(); } else { updateWith(event.target.closest('.sheet')); }
   });
 }());

@@ -116,6 +116,7 @@ def load_inputs(settings_obj: models.PlanSettings, on: dt.date) -> PlanInputs:
         issue_history=issue_history,
         usage_choices=usage_choices,
         warning_acks=acks,
+        vendor_schedules={s.vendor_id: s.order_every_days for s in models.VendorSchedule.objects.filter(auto_draft=True)},
         fg_history=fg_history,
         last_production={sku: (qty, run_date) for sku, qty, run_date
                          in models.LastProduction.objects.values_list('sku', 'qty', 'run_date')},
@@ -143,7 +144,8 @@ def _choice_key() -> tuple:
     """Changes whenever an item's usage choice or a warning's done mark changes."""
     choices = models.UsageChoice.objects.aggregate(n=Count('id'), latest=Max('updated_at'))
     acks = models.WarningAck.objects.aggregate(n=Count('id'), latest=Max('updated_at'))
-    return choices['n'], choices['latest'], acks['n'], acks['latest']
+    schedules = models.VendorSchedule.objects.aggregate(n=Count('id'), latest=Max('updated_at'))
+    return choices['n'], choices['latest'], acks['n'], acks['latest'], schedules['n'], schedules['latest']
 
 
 def warning_acks(on: dt.date) -> dict[str, frozenset]:
@@ -178,9 +180,10 @@ def _build_base(settings_obj: models.PlanSettings, on: dt.date, qty_mode: QtyMod
     for p in all_plans:
         if sources.get(p.sku) == MIXED:
             p.flags.add(Flag.MIXED_SOURCE)
-    # Bought items with no usage and nothing on order are not worth listing
+    # Bought finished goods with no usage, nothing on order and no stock are not worth listing
     all_plans = [p for p in all_plans if not (p.component.is_finished_good and p.usage_per_month <= 0
-                                              and p.component.on_order <= 0)]
+                                              and p.component.on_order <= 0 and p.component.on_hand <= 0
+                                              and p.component.in_receiving <= 0)]
     reminders = vendor_reminders(all_plans, inputs.vendors, on, settings_obj.reminder_days)
     return inputs, all_plans, reminders
 

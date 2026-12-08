@@ -1,0 +1,61 @@
+{% load mrp_format %}
+{% if can_draft %}
+<form class="schedule-bar" data-schedule-form data-url="{% url 'mrp:vendor_schedule' %}">
+  <input type="hidden" name="vendor_id" value="{{ vendor_id }}">
+  <label>Order every <input type="number" name="order_every_days" min="1" max="90" value="{{ schedule.order_every_days|default:14 }}" class="schedule-days"> days</label>
+  <label><input type="checkbox" name="auto_draft" value="1"{% if schedule.auto_draft %} checked{% endif %}> Auto-draft</label>
+  <button type="submit" class="btn btn-small">Save schedule</button>
+  <span class="schedule-note">{% if schedule.auto_draft %}Suggested quantities leave each item's lead time + {{ schedule.order_every_days }} days of inventory when the order arrives. Next draft: {{ schedule.next_due|date:"M j, Y" }}.{% else %}Turn on Auto-draft to suggest quantities that last until the next order and to draft the email automatically.{% endif %}</span>
+  <span class="schedule-status" role="status" aria-live="polite"></span>
+</form>
+{% endif %}
+{% for page in pages %}
+<article class="sheet sheet-vendor-report" data-vendor="{{ vendor_id }}" data-vendor-name="{{ vendor_name }}" data-sku="{{ vendor_id }}"{% if can_draft %} data-draft-url="{% url 'mrp:report_draft' %}" data-can-draft="vendor"{% endif %}>
+  <header class="sheet-head">
+    <h2>Vendor purchasing recommendation</h2>
+    <dl class="sheet-meta">
+      <div><dt>Date</dt><dd>{{ today|date:"F j, Y" }}</dd></div>
+      <div><dt>Prepared by</dt><dd>{{ requested_by|default:"—" }}</dd></div>
+      <div><dt>Page</dt><dd>{{ forloop.counter }} of {{ pages|length }}</dd></div>
+    </dl>
+  </header>
+
+  <section class="sheet-item">
+    <div class="sheet-top"><p class="sheet-sku">{{ vendor_name }}</p><span class="sheet-count">{{ to_order_count }} item{{ to_order_count|pluralize }} to order</span><span class="sheet-count">Order total <strong data-order-total>${{ order_total|floatformat:"2g" }}</strong></span></div>
+    <p class="sheet-vendor">Vendor ID {{ vendor_id }}{% if vendor and vendor.lead_time_days %} · Vendor lead time {{ vendor.lead_time_days|lead_time }}{% endif %}{% if vendor and vendor.email %} · {{ vendor.email }}{% endif %}</p>
+  </section>
+
+  <section>
+    <h3>Items</h3>
+    {% if page %}
+    <table class="sheet-table sheet-vtable">
+      <thead>
+        <tr>
+          <th scope="col" rowspan="2">Item</th><th scope="col" rowspan="2">Order qty</th><th scope="col" rowspan="2">2 yr / mo</th><th scope="col" rowspan="2">6 mo / mo</th>
+          <th scope="col" rowspan="2">Avail + on order + in rec.</th>
+          <th scope="col" rowspan="2">Months of inventory</th><th scope="col" colspan="2" class="group">Months when order arrives</th>
+          <th scope="col" rowspan="2">Last PO</th><th scope="col" rowspan="2">Last price</th>
+        </tr>
+        <tr><th scope="col">Excl. order</th><th scope="col">Incl. order</th></tr>
+      </thead>
+      <tbody>
+        {% for r in page %}{% with p=r.p %}
+        <tr data-sku="{{ p.sku }}" data-stock="{{ p.stock_for_arrival|plain_num }}" data-usage="{{ p.usage_per_month|plain_num }}" data-lead="{{ p.lead_time_months|plain_num }}" data-missing="{{ p.missing_for_months_left }}" data-price="{% if r.price is not None %}{{ r.price|plain_num }}{% endif %}">
+          <td><strong>{{ p.sku }}</strong> · {{ p.component.description|truncatechars:34 }}</td>
+          <td><input type="text" inputmode="decimal" autocomplete="off" class="sheet-qty sheet-qty-small" data-report-qty value="{{ r.qty|plain_qty }}" aria-label="Order quantity for {{ p.sku }}"></td>
+          <td{% if p.usage_basis == 'two_year' %} class="is-used"{% endif %}>{% if p.component.long_term_usage is None %}—{% else %}{{ p.component.long_term_usage|qty }}{% endif %}</td>
+          <td{% if p.usage_basis == 'six' %} class="is-used"{% endif %}>{{ p.component.issue_demand_per_month|default_if_none:0|qty }}</td>
+          <td>{{ p.stock_for_arrival|qty }}<span class="sub2">{{ p.component.on_hand|qty }} + {{ p.component.on_order|qty }} + {{ p.component.in_receiving|qty }}</span></td>
+          <td>{% if p.component.on_hand < 0 %}Back ordered{% elif p.months_of_supply is None %}—{% else %}{{ p.months_of_supply|months }}{% endif %}</td>
+          <td>{% if p.missing_for_months_left %}Need {{ p.missing_for_months_left }}{% else %}{{ p.months_at_arrival|months }}{% endif %}</td>
+          <td data-report-with>{% if p.missing_for_months_left %}Need {{ p.missing_for_months_left }}{% else %}{{ r.with_order|months }}{% endif %}</td>
+          <td>{% if p.component.last_po_qty is not None %}{{ p.component.last_po_qty|qty }}<span class="sub">{{ p.component.last_po_date|date:"M j, Y" }}</span>{% else %}—{% endif %}</td>
+          <td>{% if r.price is not None %}${{ r.price|floatformat:"2g" }}{% else %}—{% endif %}</td>
+        </tr>
+        {% endwith %}{% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="sheet-hint">No items for this vendor.</p>{% endif %}
+  </section>
+</article>
+{% endfor %}
