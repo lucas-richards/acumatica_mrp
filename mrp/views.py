@@ -1,5 +1,6 @@
 import datetime as dt
 import json
+import logging
 import re
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
@@ -13,10 +14,13 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
+from acumatica.rest import AcumaticaError, RestClient
 from planning.models import BASES
 
-from . import drafts, exports, models, pdf_reports, reports, services, sync, vendor_drafts
+from . import drafts, exports, inventory_history, models, pdf_reports, reports, services, sync, vendor_drafts
 from .roles import is_planner, planner_required, viewer_required
+
+log = logging.getLogger('mrp')
 
 def _query(options, **changes):
     params = {'vendor': options.vendor_id or ''}
@@ -56,7 +60,7 @@ def _plan_context(request):
         'vendor_chips': [('', 'All vendors', None, _query(options, vendor=''))]
                         + [(v, names[v], counts[v], _query(options, vendor=v)) for v in ranked],
         'query': _query(options),
-        'history_url': settings.INVENTORY_HISTORY_URL,
+        'history_url': _history_url(),
         'last_sync': services.last_sync(),
         'acumatica_configured': sync.acumatica_configured(),
         'running_sync': sync.running_sync(),
@@ -124,9 +128,30 @@ def report(request, sku):
     context = reports.item_report(_result(request), sku, reports.parse_qty(request.GET.get('qty')), user=request.user)
     if context is None:
         raise Http404('Unknown component')
-    context['history_url'] = settings.INVENTORY_HISTORY_URL
+    context['history_url'] = _history_url()
     context['can_draft'] = is_planner(request.user)
     return render(request, 'mrp/_report.html', context)
+
+
+def _history_url():
+    return settings.INVENTORY_HISTORY_URL or reverse('mrp:inventory_history')
+
+
+@require_GET
+@viewer_required
+def inventory_history_json(request):
+    """Two years of daily inventory levels for the item chart, read from Acumatica on each request."""
+    sku = request.GET.get('sku', '').strip()
+    if not sku:
+        return JsonResponse({'error': 'SKU parameter is required.'}, status=400)
+    try:
+        client = RestClient(sync.acumatica_config())
+        rows = client.generic_inquiry(settings.ACUMATICA['INVENTORY_HISTORY_GI'], select=inventory_history.GI_FIELDS,
+                                      filter=inventory_history.odata_filter(sku))
+    except AcumaticaError as exc:
+        log.warning('Inventory history for %s failed: %s', sku, exc)
+        return JsonResponse({'error': str(exc)}, status=502)
+    return JsonResponse(inventory_history.build_history(rows, sku, services.today()))
 
 
 @require_POST

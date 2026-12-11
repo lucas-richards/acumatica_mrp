@@ -130,12 +130,17 @@ class RestClient:
                 return
             skip += len(rows)
 
-    def generic_inquiry(self, name: str, select: Optional[list[str]] = None) -> list[dict[str, Any]]:
-        """Read a Generic Inquiry over OData ({base}/odata/{tenant}/{name}) with a GET."""
+    def generic_inquiry(self, name: str, select: Optional[list[str]] = None,
+                        filter: str = '') -> list[dict[str, Any]]:
+        """Read a Generic Inquiry over OData ({base}/odata/{tenant}/{name}) with a GET.
+
+        The request carries its own basic auth, so no login session is needed."""
         url = self._url(f'/odata/{quote(self.config.tenant, safe="")}/{quote(name, safe="")}')
         params = {'$format': 'json'}
         if select:
             params['$select'] = ','.join(select)
+        if filter:
+            params['$filter'] = filter
         try:
             r = self.session.get(url, params=params, auth=(self.config.username, self.config.password),
                                  timeout=self.config.timeout)

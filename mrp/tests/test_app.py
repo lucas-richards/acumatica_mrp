@@ -509,7 +509,7 @@ class PlanPageTests(TestCase):
         self.assertIn('<h3 class="detail-title">2 year graph inventory levels</h3>', detail)
         self.assertIn('data-sku="COMP-2250"', detail)
         # the data and library locations are on the table, and the library is never loaded with the page
-        self.assertIn('data-history-url="/planner/json/"', html)
+        self.assertIn('data-history-url="%s"' % reverse('mrp:inventory_history'), html)
         self.assertRegex(html, r'data-chart-js="[^"]*chart\.umd\.min\.js\?v=\d+"')
         self.assertNotIn('<script src="/static/mrp/chart', html)
         # an item that is in no BOM gets the chart pane alone

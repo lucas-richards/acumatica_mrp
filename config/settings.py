@@ -122,9 +122,9 @@ USE_TZ = True
 
 
 # Static files. Under Apache the app is mounted at /mrp, so statics live at /mrp/static/.
-# Where the two-year inventory chart gets its data: westridgeApp's planner endpoint, which is served by the
-# same Apache host. Use a full URL (http://host:port/planner/json/) when developing elsewhere.
-INVENTORY_HISTORY_URL = os.environ.get('MRP_INVENTORY_HISTORY_URL', '/planner/json/')
+# Where the two-year inventory chart gets its data. Empty (the default) means this app's own endpoint
+# (mrp:inventory_history), which reads Acumatica directly. Set a full URL only to use another source.
+INVENTORY_HISTORY_URL = os.environ.get('MRP_INVENTORY_HISTORY_URL', '')
 
 STATIC_URL = os.environ.get('STATIC_URL', '/static/')
 STATIC_ROOT = BASE_DIR / 'staticfiles'
@@ -189,6 +189,9 @@ ACUMATICA = {
     'ITEM_PLANNING_GI': os.environ.get('ACUMATICA_ITEM_PLANNING_GI', 'IN-StockItem'),
     'RECEIVING_GI': os.environ.get('ACUMATICA_RECEIVING_GI', 'DB-StorageDetailsByItemWarehouseLocation'),
     'RECEIVING_LOCATION': os.environ.get('ACUMATICA_RECEIVING_LOCATION', 'REC-INS'),
+    # Generic Inquiry with each inventory transaction (InventoryID, ReleaseDate, Quantity, Multiplier, UOM),
+    # read for the two-year inventory chart
+    'INVENTORY_HISTORY_GI': os.environ.get('ACUMATICA_INVENTORY_HISTORY_GI', 'LR - InventoryTransHist2'),
 }
 
 

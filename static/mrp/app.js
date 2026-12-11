@@ -222,8 +222,8 @@ function updateWithOrder(event) {
   }, true);
 }());
 
-// Two year inventory chart under an item. The numbers come from the planner app's own endpoint (same
-// server), so they match its Inventory Level tab. Chart.js is loaded the first time a chart is opened.
+// Two year inventory chart under an item. The numbers come from this app's inventory-history endpoint, which
+// reads Acumatica's transactions with the same rules as westridgeApp's Inventory Level tab. Chart.js is loaded the first time a chart is opened.
 (function () {
   var chartLoad = null, cache = {};
   var TIMEOUT = 60000;
@@ -347,7 +347,7 @@ function updateWithOrder(event) {
       .catch(function (error) {
         pane._loading = false;
         var why = error && error.name === 'AbortError' ? 'it took too long' : (error && error.message) || 'unknown error';
-        note(pane, 'Could not load the inventory history (' + why + '). The planner app has to be running on this server.', true);
+        note(pane, 'Could not load the inventory history (' + why + '). Acumatica may be unreachable; try again in a moment.', true);
       });
   };
 
