@@ -71,6 +71,7 @@ class OpenPOLine(models.Model):
     qty_open = models.DecimalField(**QTY)
     promised_date = models.DateField(null=True, blank=True)
     order_date = models.DateField(null=True, blank=True)
+    on_hold = models.BooleanField(default=False, help_text='The PO is On Hold: shown, but not counted as on order')
 
     class Meta:
         verbose_name = 'open PO line'

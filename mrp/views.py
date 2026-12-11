@@ -89,11 +89,36 @@ def breakdown(request, sku):
 
 
 
+def _typed_qtys(request) -> dict:
+    """Order quantities typed in the plan table ({"SKU": "qty"} as JSON in ?qtys=), so a report opened from
+    the table starts with them; items not in it start with the suggestion as usual."""
+    try:
+        data = json.loads(request.GET.get('qtys') or '{}')
+    except ValueError:
+        return {}
+    return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+
+
+@require_GET
+@viewer_required
+def search_report(request):
+    """A report of the items matching the table's search box (and status list): same sheet as the vendor
+    report, but the items may come from several vendors, so there is no schedule and no draft email."""
+    text = request.GET.get('q', '').strip()
+    if not text:
+        return HttpResponse('<p class="sheet-hint">Type something in the search box first: the report lists '
+                            'the items that match it.</p>')
+    context = reports.search_report(_result(request), text, request.GET.get('status', ''), qtys=_typed_qtys(request),
+                                    user=request.user)
+    context['can_draft'] = False
+    return render(request, 'mrp/_vendor_report.html', context)
+
+
 @require_GET
 @viewer_required
 def vendor_report(request, vendor_id):
     """The one-vendor report: every item of the vendor, 25 to a page (shown in a pop-up and printed from there)."""
-    context = reports.vendor_report(_result(request), vendor_id, user=request.user)
+    context = reports.vendor_report(_result(request), vendor_id, qtys=_typed_qtys(request), user=request.user)
     if context is None:
         raise Http404('Unknown vendor')
     context['can_draft'] = is_planner(request.user)

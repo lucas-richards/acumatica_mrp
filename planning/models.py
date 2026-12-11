@@ -83,7 +83,9 @@ class ComponentInput:
     vendor_id: Optional[str] = None
     vendor_name: Optional[str] = None
     on_hand: Decimal = Decimal('0')
-    on_order: Decimal = Decimal('0')
+    on_order: Decimal = Decimal('0')             # open POs still to receive, not counting POs on hold
+    on_hold: Decimal = Decimal('0')              # still to receive on POs that are On Hold: shown, never planned with
+    on_hold_orders: tuple[str, ...] = ()         # the order numbers of those POs
     in_receiving: Decimal = Decimal('0')         # received, waiting in the receiving location (not in available)
     lead_time_days: Optional[int] = None         # resolved: item override > item-vendor > vendor
     lot_size: Optional[Decimal] = None

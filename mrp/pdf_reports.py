@@ -140,7 +140,8 @@ def vendor_pdf(context) -> bytes:
             desc = (c.description or '')
             desc = desc[:25] + '…' if len(desc) > 26 else desc
             supply = Paragraph(f'{fmt_qty(p.stock_for_arrival)}<br/><font size="6">{fmt_qty(c.on_hand)} + '
-                               f'{fmt_qty(c.on_order)} + {fmt_qty(c.in_receiving)}</font>', SMALL)
+                               f'{fmt_qty(c.on_order)} + {fmt_qty(c.in_receiving)}</font>'
+                               + (f'<br/><font size="6">+ {fmt_qty(c.on_hold)} on hold</font>' if c.on_hold else ''), SMALL)
             data.append([_cell(f'{p.sku} · {desc}'), _cell(fmt_qty(r.qty)),
                          _cell('—' if c.long_term_usage is None else fmt_qty(c.long_term_usage), usage_style(p, 'two_year')),
                          _cell(fmt_qty(c.issue_demand_per_month or 0), usage_style(p, 'six')),
@@ -187,7 +188,8 @@ def item_pdf(context, chart_png=None) -> bytes:
     story.append(Paragraph('STOCK AND SUPPLY', H3))
     since = f" since {_date(c.on_order_since)}" if c.on_order_since else ''
     row = [lead_time(c.lead_time_days), fmt_qty(c.on_hand) + (' (back ordered)' if c.on_hand < 0 else ''),
-           fmt_qty(c.on_order) + since, fmt_qty(c.in_receiving),
+           fmt_qty(c.on_order) + since + (f" (+ {fmt_qty(c.on_hold)} on hold: {', '.join(c.on_hold_orders)})" if c.on_hold else ''),
+           fmt_qty(c.in_receiving),
            'Back ordered' if c.on_hand < 0 else f'{months(p.months_of_supply)}']
     story.append(_grid([[_cell(h, HEAD) for h in ['Lead time', 'Available', 'On order', 'In Receiving', 'Months of supply']],
                         [_cell(v, NORMAL) for v in row]], [WIDTH / 5] * 5, font=8.5))

@@ -111,6 +111,8 @@ h1 { font-size: 1.85rem; font-weight: 700; letter-spacing: -.01em; }
 .btn-outline:hover { background: #f5f6f9; }
 .qty-input { width: 96px; min-height: 36px; padding: 4px 8px; border: 1px solid #cfd4dd; border-radius: 8px; font: inherit; text-align: right; }
 .sub.receiving { color: var(--navy); font-weight: 600; }
+.on-hold { color: var(--warning); font-weight: 600; }
+.on-hold .hold-po { display: block; font-weight: 400; font-size: .8rem; }
 .usage-cell { vertical-align: top; }
 .usage-cell[role=button] { cursor: pointer; }
 .in-use { color: var(--navy); font-weight: 600; }
@@ -238,6 +240,12 @@ h1 { font-size: 1.85rem; font-weight: 700; letter-spacing: -.01em; }
   * { transition: none !important; }
   .spinner, .loading-bar, .dots span { animation-duration: 3s; }
 }
+.filter-with-report { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.filter-with-report .col-filter { margin-top: 0; }
+.col-filter.is-hint::placeholder { color: var(--danger); }
+.search-report-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 1px solid #c9d6f0; border-radius: 8px; background: #eef3fd; color: var(--accent); cursor: pointer; }
+.search-report-btn:hover { background: #dfe9fb; }
+.search-report-btn:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .col-filter { display: block; width: 100%; min-width: 120px; margin-top: 6px; padding: 5px 8px; border: 1px solid #cfd4dd; border-radius: 8px; font: inherit; font-size: .85rem; font-weight: 400; letter-spacing: normal; text-transform: none; color: var(--text); background: #fff; }
 .chip-count { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; margin-left: 10px; padding: 0 6px; border-radius: 999px; background: var(--navy); color: #fff; font-size: .78rem; font-weight: 700; line-height: 1; }
 .chip.is-active .chip-count { background: #fff; color: var(--navy); }
@@ -361,6 +369,7 @@ h1 { font-size: 1.2rem; }
 .sheet-vtable th, .sheet-vtable td { padding: .2em .4em; line-height: 1.2; }
 .sheet-vtable .sub { display: inline; margin-left: .4em; }
 .sheet-vtable .sub2 { display: block; font-size: .8em; color: #222; font-weight: 400; }
+.sheet-vtable .sub2.on-hold { color: var(--warning); font-weight: 600; }
 .sheet-count strong { font-weight: 800; }
 .sheet-vtable td.is-used { outline: none; font-weight: 700; }
 .sheet-qty-small { width: 3.4em; text-align: right; padding: 0 .3em; font-size: 1em; }

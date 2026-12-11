@@ -480,15 +480,40 @@ function updateWithOrder(event) {
   });
 
   document.addEventListener('click', function (event) {
-    var open = event.target.closest('[data-report-url], [data-vendor-report-url]');
+    var open = event.target.closest('[data-report-url], [data-vendor-report-url], [data-search-report-url]');
+    var searchUrl = null;
+    if (open && open.dataset.searchReportUrl) {
+      // The search report: the items matching the table's search box and status list (and the selected vendor)
+      var table = open.closest('table');
+      var box = table && table.querySelector('[data-filter="item"]');
+      var text = box ? box.value.trim() : '';
+      if (!text) {
+        if (box) { box.focus(); box.placeholder = 'Type a search first'; box.classList.add('is-hint'); }
+        return;
+      }
+      var statusBox = table.querySelector('[data-filter="status"]');
+      var params = new URLSearchParams(location.search);
+      var query = new URLSearchParams({q: text, status: statusBox ? statusBox.value : ''});
+      if (params.get('vendor')) { query.set('vendor', params.get('vendor')); }
+      searchUrl = open.dataset.searchReportUrl + '?' + query.toString();
+    }
     if (open) {
       if (!dialog) { build(); }
       dialog._opener = open;
       var row = open.closest('tr');
       var qtyBox = row && row.querySelector('[name="qty"]');
       var url;
-      if (open.dataset.vendorReportUrl) {
-        url = open.dataset.vendorReportUrl;                 // the vendor page: quantities start at the suggestions
+      if (searchUrl || open.dataset.vendorReportUrl) {
+        // Vendor and search reports start with the suggestions, except where an order qty was typed in the table
+        url = searchUrl || open.dataset.vendorReportUrl;
+        var typed = {};
+        document.querySelectorAll('.plan-table tbody tr[data-sku] [name="qty"]').forEach(function (box) {
+          var value = String(box.value).replace(/,/g, '').trim();
+          if (box.dataset.typed && value !== '') { typed[box.closest('tr').dataset.sku] = value; }
+        });
+        if (Object.keys(typed).length) {
+          url += (url.indexOf('?') === -1 ? '?' : '&') + 'qtys=' + encodeURIComponent(JSON.stringify(typed));
+        }
       } else {
         url = open.dataset.reportUrl + (location.search || '');
         var qty = qtyBox ? String(qtyBox.value).replace(/,/g, '') : '';
@@ -544,3 +569,18 @@ function updateWithOrder(event) {
     if (line) { updateLine(line, event.target); updateTotal(); } else { updateWith(event.target.closest('.sheet')); }
   });
 }());
+
+// The "type a search first" hint on the filter box goes away as soon as something is typed
+document.addEventListener('input', function (event) {
+  var box = event.target;
+  if (box.classList && box.classList.contains('is-hint')) {
+    box.classList.remove('is-hint');
+    box.placeholder = 'SKU, description or vendor';
+  }
+});
+
+// Remember which order qty boxes in the plan table were typed in (even a 0), for the vendor and search reports
+document.addEventListener('input', function (event) {
+  var box = event.target;
+  if (box.matches && box.matches('.plan-table [name="qty"]')) { box.dataset.typed = '1'; }
+});

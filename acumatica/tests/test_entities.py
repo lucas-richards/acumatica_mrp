@@ -215,12 +215,24 @@ class FetchAllTests(unittest.TestCase):
         result, _ = run()
         self.assertEqual(result.data['open_po_lines'], [{
             'order_nbr': 'PO1', 'line_nbr': 1, 'sku': 'C-BOLT', 'vendor_id': 'V1', 'qty_open': D(200),
-            'promised_date': dt.date(2026, 11, 15), 'order_date': dt.date(2026, 9, 1)}])
+            'promised_date': dt.date(2026, 11, 15), 'order_date': dt.date(2026, 9, 1), 'on_hold': False}])
         history = {(r['order_nbr'], r['sku']): r for r in result.data['po_history']}
         self.assertNotIn(('PO1', 'C-BOLT'), history)     # still open: not the last order
         self.assertEqual(history[('PO0', 'C-PLATE')]['order_date'], dt.date(2026, 3, 1))
         self.assertNotIn(('PO9', 'C-PLATE'), history)    # closed with nothing received: dropped, not a purchase
         self.assertTrue(any('CRATE' in w and 'PO1' in w for w in result.warnings))
+
+    def test_purchase_order_on_hold_is_flagged(self):
+        records = base_records()
+        records['PurchaseOrder'].append(
+            {'OrderNbr': 'PO7', 'Type': 'Normal', 'Status': 'On Hold', 'Date': '2026-10-01T00:00:00', 'VendorID': 'V2',
+             'Details': [{'LineNbr': 1, 'LineType': 'Goods for IN', 'InventoryID': 'C-PLATE', 'UOM': 'EACH',
+                          'OrderQty': 25, 'QtyOnReceipts': 0, 'Completed': False, 'Cancelled': False}]})
+        result, _ = run(records)
+        lines = {r['order_nbr']: r for r in result.data['open_po_lines']}
+        self.assertEqual((lines['PO7']['on_hold'], lines['PO7']['qty_open']), (True, D(25)))
+        self.assertFalse(lines['PO1']['on_hold'])
+        self.assertNotIn('PO7', {r['order_nbr'] for r in result.data['po_history']})   # still open: never the last order
 
     def test_purchase_order_filter_is_normal_type_only(self):
         _, client = run()

@@ -10,7 +10,6 @@ from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from typing import Iterable, Optional
 
 from .models import (
-    STATUS_RANK,
     BASIS_CUSTOM,
     BASIS_SIX,
     BASIS_TWO_YEAR,
@@ -253,11 +252,11 @@ def plan_component(
 
 
 def urgency_key(plan: ComponentPlan):
-    far_future = dt.date.max
+    """The order of the plan table and the reports: lowest months of supply first (back ordered, i.e.
+    negative, on top; no usage, i.e. None, at the bottom), then the earliest order-by date, then SKU."""
     return (
-        STATUS_RANK[plan.status],
-        plan.order_by_date or far_future,
         plan.months_of_supply if plan.months_of_supply is not None else Decimal('Infinity'),
+        plan.order_by_date or dt.date.max,
         plan.sku,
     )
 

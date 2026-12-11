@@ -18,7 +18,7 @@ from django.urls import reverse
 
 from acumatica.rest import AcumaticaPermissionError
 from acumatica.tests.test_entities import FakeClient, base_records
-from mrp import loaders, models, services, sync
+from mrp import loaders, models, reports, services, sync
 from mrp.management.commands.seed_demo import SAMPLE_FILE, shift_sample
 
 ANCHOR = dt.date(2026, 10, 29)
@@ -735,7 +735,7 @@ class ExportTests(TestCase):
         vendors = [r[0] for r in data]
         self.assertEqual(vendors, sorted(vendors))
         bearing = next(r for r in data if r[2] == 'COMP-2250')
-        self.assertEqual((bearing[4], bearing[11], bearing[12], bearing[17], bearing[18], bearing[19], bearing[21]),
+        self.assertEqual((bearing[4], bearing[11], bearing[12], bearing[19], bearing[20], bearing[21], bearing[23]),
                          ('Stockout risk', '50', '30', 'Now', '600', '600', '-0.3'))
         subtotals = {r[0]: r[3] for r in rows if len(r) > 2 and r[2] == 'SUBTOTAL'}
         self.assertEqual(sum(int(v.split()[0]) for v in subtotals.values()), 5)
@@ -919,3 +919,178 @@ class ReminderCommandTests(TestCase):
         models.SyncRun.objects.all().delete()
         with self.assertRaisesRegex(CommandError, 'No planning data'):
             call_command('send_order_reminders')
+
+
+@mock.patch('mrp.services.today', return_value=ANCHOR)
+class OnHoldPOTests(TestCase):
+    """A PO that is On Hold is planned as if it did not exist, but shown next to on order."""
+
+    def setUp(self):
+        seed()
+        self.client.force_login(make_user('vic', 'viewer'))
+
+    def _plan(self, sku):
+        services.clear_cache()
+        return next(p for p in services.build_plan(services.default_options()).all_plans if p.sku == sku)
+
+    def test_held_po_is_not_on_order_but_is_shown(self, _today):
+        before = self._plan('COMP-2250')
+        models.OpenPOLine.objects.filter(order_nbr='PO004011').update(on_hold=True)
+        after = self._plan('COMP-2250')
+        self.assertEqual(after.component.on_order, before.component.on_order - 30)
+        self.assertEqual((after.component.on_hold, after.component.on_hold_orders), (30, ('PO004011',)))
+        self.assertEqual(after.supply_position, before.supply_position - 30)
+        self.assertGreaterEqual(after.suggested_qty, before.suggested_qty)   # the order now covers the held qty
+        html = self.client.get(reverse('mrp:plan')).content.decode()
+        row = html[html.index('data-sku="COMP-2250"'):]
+        row = row[:row.index('</tr>')]
+        self.assertIn('on hold', row)
+        self.assertIn('PO004011', row)
+
+    def test_item_report_and_csv_show_the_hold(self, _today):
+        models.OpenPOLine.objects.filter(order_nbr='PO004011').update(on_hold=True)
+        services.clear_cache()
+        report = self.client.get(reverse('mrp:report', args=['COMP-2250'])).content.decode()
+        self.assertIn('on hold', report)
+        rows = list(csv.reader(io.StringIO(self.client.get(reverse('mrp:export_csv')).content.decode())))
+        header = rows[1]
+        line = next(r for r in rows[2:] if len(r) > 2 and r[2] == 'COMP-2250')
+        self.assertEqual((line[header.index('On hold')], line[header.index('On hold POs')]), ('30', 'PO004011'))
+
+    def test_no_hold_shows_nothing_extra(self, _today):
+        services.clear_cache()
+        self.assertNotIn('on hold<', self.client.get(reverse('mrp:plan')).content.decode())
+
+
+@mock.patch('mrp.services.today', return_value=ANCHOR)
+class ItemFilterTests(TestCase):
+    def setUp(self):
+        seed()
+        self.client.force_login(make_user('vic', 'viewer'))
+
+    def test_item_filter_also_matches_the_vendor(self, _today):
+        html = self.client.get(reverse('mrp:plan')).content.decode()
+        self.assertIn('placeholder="SKU, description or vendor"', html)
+        row = html[html.index('<tr class="row-', html.index('data-sku="COMP-2250"') - 400):]
+        search = re.search(r'data-search="([^"]*)"', row).group(1)
+        self.assertIn('comp-2250', search)
+        self.assertIn('pacific drives', search)     # vendor name
+        self.assertIn('pacdrv', search)             # vendor ID
+        self.assertNotIn('vendor-search', html)     # no separate search bar
+
+
+@mock.patch('mrp.services.today', return_value=ANCHOR)
+class SearchReportTests(TestCase):
+    """The report icon next to the filter box: a report of the items the search matches, from any vendor."""
+
+    def setUp(self):
+        seed()
+        self.client.force_login(make_user('vic', 'viewer'))
+        self.url = reverse('mrp:search_report')
+
+    def _skus(self, response):
+        return {r.p.sku for page in response.context['pages'] for r in page}
+
+    def test_url_is_not_taken_as_a_sku(self, _today):
+        self.assertEqual(self.url, '/report/search/')
+        self.assertTemplateUsed(self.client.get(self.url, {'q': 'shaft'}), 'mrp/_vendor_report.html')
+
+    def test_description_word_across_vendors(self, _today):
+        response = self.client.get(self.url, {'q': 'Shaft'})
+        self.assertEqual(self._skus(response), {'COMP-3150', 'COMP-6010'})
+        self.assertEqual(response.context['vendor_count'], 2)
+        self.assertContains(response, 'Search report: “shaft”')
+        self.assertContains(response, '2 vendors')
+        self.assertContains(response, 'Northwest Metals')          # each item shows its vendor
+        self.assertNotContains(response, 'data-can-draft')         # several vendors: no draft email
+        self.assertNotContains(response, 'schedule-bar')
+
+    def test_vendor_name_gives_all_its_items_and_the_vendor_line(self, _today):
+        response = self.client.get(self.url, {'q': 'pacific'})
+        self.assertEqual(self._skus(response), {'COMP-2250', 'COMP-2310'})
+        self.assertEqual(response.context['vendor_id'], 'PACDRV')
+        self.assertContains(response, 'Vendor Pacific Drives · Vendor ID PACDRV')
+
+    def test_sku_and_same_rules_as_the_table(self, _today):
+        self.assertEqual(self._skus(self.client.get(self.url, {'q': 'comp-44'})), {'COMP-4408', 'COMP-4410'})
+        result = services.build_plan(services.default_options())
+        expected = {p.sku for p in result.plans if reports.matches_search(p, 'cable')}
+        self.assertEqual(self._skus(self.client.get(self.url, {'q': 'cable'})), expected)
+
+    def test_status_and_selected_vendor_apply(self, _today):
+        result = services.build_plan(services.default_options())
+        stockout = {p.sku for p in result.plans if 'comp' in p.sku.lower() and p.status.value == 'Stockout risk'}
+        response = self.client.get(self.url, {'q': 'comp', 'status': 'Stockout risk'})
+        self.assertEqual(self._skus(response), stockout)
+        response = self.client.get(self.url, {'q': 'mm', 'vendor': 'SUMSEA'})
+        self.assertEqual(self._skus(response), {'COMP-6001', 'COMP-6010'})
+
+    def test_empty_search_and_no_match(self, _today):
+        self.assertContains(self.client.get(self.url, {'q': '  '}), 'Type something in the search box first')
+        self.assertContains(self.client.get(self.url, {'q': 'zzz'}), 'No items match “zzz”')
+
+    def test_icon_is_next_to_the_filter_box(self, _today):
+        html = self.client.get(reverse('mrp:plan')).content.decode()
+        box = html.index('data-filter="item"')
+        self.assertIn('data-search-report-url="/report/search/"', html[box:box + 600])
+
+    def test_vendor_report_unchanged(self, _today):
+        response = self.client.get(reverse('mrp:vendor_report', args=['PACDRV']))
+        self.assertContains(response, 'Vendor purchasing recommendation')
+        self.assertEqual(self._skus(response), {'COMP-2250', 'COMP-2310'})
+
+
+@mock.patch('mrp.services.today', return_value=ANCHOR)
+class ReportOrderTests(TestCase):
+    """The reports list the items in the plan table's order: lowest months of supply first."""
+
+    def setUp(self):
+        seed()
+        self.client.force_login(make_user('vic', 'viewer'))
+
+    def test_reports_follow_the_table_order(self, _today):
+        table = [p.sku for p in services.build_plan(services.default_options()).plans]
+        for url, params in ((reverse('mrp:search_report'), {'q': 'comp'}),
+                            (reverse('mrp:vendor_report', args=['NWMETL']), {})):
+            response = self.client.get(url, params)
+            report = [r.p.sku for page in response.context['pages'] for r in page]
+            self.assertEqual(report, [sku for sku in table if sku in report], url)
+            months = [r.p.months_of_supply for page in response.context['pages'] for r in page]
+            known = [m for m in months if m is not None]
+            self.assertEqual(known, sorted(known), url)
+
+
+@mock.patch('mrp.services.today', return_value=ANCHOR)
+class TypedQtyReportTests(TestCase):
+    """Quantities typed in the plan table carry into the vendor and search reports."""
+
+    def setUp(self):
+        seed()
+        self.client.force_login(make_user('pat', 'planner'))
+
+    def _qtys(self, response):
+        return {r.p.sku: r.qty for page in response.context['pages'] for r in page}
+
+    def test_vendor_report_uses_typed_qtys(self, _today):
+        url = reverse('mrp:vendor_report', args=['PACDRV'])
+        default = self._qtys(self.client.get(url))
+        response = self.client.get(url, {'qtys': json.dumps({'COMP-2250': '1,250', 'COMP-2310': '0'})})
+        qtys = self._qtys(response)
+        self.assertEqual((qtys['COMP-2250'], qtys['COMP-2310']), (1250, 0))   # a typed 0 is kept too
+        self.assertContains(response, 'value="1250"')
+        self.assertNotEqual(default['COMP-2250'], 1250)
+
+    def test_search_report_uses_typed_qtys_and_keeps_suggestions(self, _today):
+        url = reverse('mrp:search_report')
+        default = self._qtys(self.client.get(url, {'q': 'shaft'}))
+        qtys = self._qtys(self.client.get(url, {'q': 'shaft', 'qtys': json.dumps({'COMP-3150': '40'})}))
+        self.assertEqual(qtys['COMP-3150'], 40)
+        self.assertEqual(qtys['COMP-6010'], default['COMP-6010'])            # not typed: starts as usual
+
+    def test_bad_qtys_are_ignored(self, _today):
+        url = reverse('mrp:vendor_report', args=['PACDRV'])
+        default = self._qtys(self.client.get(url))
+        for bad in ('not json', '[1, 2]', '{"COMP-2250": "abc"}'):
+            qtys = self._qtys(self.client.get(url, {'qtys': bad}))
+            self.assertEqual(set(qtys), set(default), bad)
+        self.assertEqual(self._qtys(self.client.get(url, {'qtys': '{"COMP-2250": "abc"}'}))['COMP-2250'], 0)

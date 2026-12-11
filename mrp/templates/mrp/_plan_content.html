@@ -18,7 +18,12 @@
       <thead>
         <tr>
           <th scope="col"><span class="has-tip" tabindex="0" data-tip="Component SKU and description, with its vendor.">Item</span>
-            <input type="search" class="col-filter" data-filter="item" placeholder="SKU or description" autocomplete="off" aria-label="Filter by SKU or description">
+            <span class="filter-with-report">
+              <input type="search" class="col-filter" data-filter="item" placeholder="SKU, description or vendor" autocomplete="off" aria-label="Filter by SKU, description or vendor">
+              <button type="button" class="search-report-btn" data-search-report-url="{% url 'mrp:search_report' %}" title="Search report: the items matching this search" aria-label="Report of the items matching the search">
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M6 2.8h8l4 4v14.4H6z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M13.6 2.8v4.4H18M9 12h6M9 15.5h6M9 19h4"/></svg>
+              </button>
+            </span>
           </th>
           <th scope="col"><span class="has-tip" tabindex="0" data-tip="Finished goods that use this component. Click to see them.">Impact</span></th>
           <th scope="col" class="num"><span class="has-tip" tabindex="0" data-tip="Issues per month, averaged over the last 24 months. Click a value to plan with it.">Mo usage (2 year)</span></th>
@@ -26,7 +31,7 @@
           <th scope="col" class="num"><span class="has-tip" tabindex="0" data-tip="Type your own monthly usage. The highlighted usage is the one used for planning.">Mo usage (custom)</span></th>
           <th scope="col"><span class="has-tip" tabindex="0" data-tip="Days from ordering to receiving: item vendor, then vendor, lead time.">Lead time</span></th>
           <th scope="col" class="num"><span class="has-tip" tabindex="0" data-tip="{{ stock_label }} quantity in Acumatica.">{{ stock_label }}</span></th>
-          <th scope="col" class="num"><span class="has-tip" tabindex="0" data-tip="Sum of all open and on hold orders (qty still to receive).">On order</span></th>
+          <th scope="col" class="num"><span class="has-tip" tabindex="0" data-tip="Qty still to receive on open orders. Orders On Hold are listed under it but not counted, so the order qty covers them: update the held PO in Acumatica.">On order</span></th>
           <th scope="col" class="num"><span class="has-tip" tabindex="0" data-tip="Received, still in the receiving location (REC-INS).">In Receiving</span></th>
           <th scope="col"><span class="has-tip" tabindex="0" data-tip="({{ stock_label }} + in Receiving) / monthly usage">Months of supply</span>
             <select class="col-filter" data-filter="status" aria-label="Filter by status">

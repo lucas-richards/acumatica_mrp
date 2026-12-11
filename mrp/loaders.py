@@ -89,7 +89,8 @@ DATASETS: dict[str, tuple[type, dict[str, tuple[Any, bool]]]] = {
     'on_hand': (models.OnHand, {'sku': (_str, True), 'warehouse': (_str, True), 'qty': (_decimal, True)}),
     'open_po_lines': (models.OpenPOLine, {
         'order_nbr': (_str, True), 'line_nbr': (_int, True), 'sku': (_str, True), 'vendor_id': (_str, True),
-        'qty_open': (_decimal, True), 'promised_date': (_date, False), 'order_date': (_date, False)}),
+        'qty_open': (_decimal, True), 'promised_date': (_date, False), 'order_date': (_date, False),
+        'on_hold': (_bool, False)}),
     'bom': (models.BomLine, {'fg_sku': (_str, True), 'component_sku': (_str, True), 'qty_per': (_decimal, True)}),
     'item_vendors': (models.ItemVendor, {
         'sku': (_str, True), 'vendor_id': (_str, True), 'is_default': (_bool, False),

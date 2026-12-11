@@ -30,7 +30,8 @@ from .rest import AcumaticaError, AcumaticaPermissionError
 
 log = logging.getLogger('acumatica')
 
-OPEN_PO_STATUSES = ('Open', 'On Hold', 'Pending Printing', 'Pending Email')
+ON_HOLD_PO_STATUS = 'On Hold'
+OPEN_PO_STATUSES = ('Open', ON_HOLD_PO_STATUS, 'Pending Printing', 'Pending Email')
 LAST_PO_STATUSES = ('Completed', 'Closed')     # only finished orders count as the last order
 STOCK_PO_LINE_TYPES = ('Goods for IN', 'Goods for Inventory', 'Goods for Manufacturing', 'Goods for SO')
 INVOICE_STATUSES = ('Open', 'Closed')
@@ -499,6 +500,9 @@ def fetch_all(client: Client, options: FetchOptions) -> FetchResult:
                         'vendor_id': po.get('VendorID'), 'qty_open': open_qty,
                         'promised_date': to_date(line.get('Promised')),
                         'order_date': order_date,
+                        # Not counted as on order: the plan treats the item as if it had no PO, so the
+                        # suggestion covers it and the held PO is updated in Acumatica
+                        'on_hold': status == ON_HOLD_PO_STATUS,
                     })
             # A line closed (Completed) with nothing received was dropped, not bought: it is not the last PO
             dropped = bool(line.get('Completed')) and not (line.get('QtyOnReceipts') or 0)

@@ -182,8 +182,8 @@ def _build_base(settings_obj: models.PlanSettings, on: dt.date, qty_mode: QtyMod
             p.flags.add(Flag.MIXED_SOURCE)
     # Bought finished goods with no usage, nothing on order and no stock are not worth listing
     all_plans = [p for p in all_plans if not (p.component.is_finished_good and p.usage_per_month <= 0
-                                              and p.component.on_order <= 0 and p.component.on_hand <= 0
-                                              and p.component.in_receiving <= 0)]
+                                              and p.component.on_order <= 0 and p.component.on_hold <= 0
+                                              and p.component.on_hand <= 0 and p.component.in_receiving <= 0)]
     reminders = vendor_reminders(all_plans, inputs.vendors, on, settings_obj.reminder_days)
     return inputs, all_plans, reminders
 

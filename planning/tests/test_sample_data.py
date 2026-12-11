@@ -141,9 +141,14 @@ class SampleDataTests(unittest.TestCase):
         self.assertEqual(s.vendor_count, 3)
 
     def test_urgency_order(self):
+        # Lowest months of supply first; items with no usage (None) last
         _, plans, _ = run()
         self.assertEqual([p.sku for p in plans[:5]],
-                         ['COMP-2250', 'COMP-4408', 'COMP-3105', 'COMP-2310', 'COMP-3120'])
+                         ['COMP-2250', 'COMP-5010', 'COMP-4408', 'COMP-5020', 'COMP-6010'])
+        months = [p.months_of_supply for p in plans]
+        known = [m for m in months if m is not None]
+        self.assertEqual(known, sorted(known))
+        self.assertEqual(months[len(known):], [None] * (len(months) - len(known)))
 
     def test_vendor_cards(self):
         inputs, plans, _ = run()

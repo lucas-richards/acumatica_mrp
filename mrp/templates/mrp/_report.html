@@ -40,7 +40,7 @@
       <tbody><tr>
         <td>{{ p.component.lead_time_days|lead_time }}</td>
         <td>{{ p.component.on_hand|qty }}{% if p.component.on_hand < 0 %} (back ordered){% endif %}</td>
-        <td>{{ p.component.on_order|qty }}{% if p.component.on_order_since %}<span class="sub">since {{ p.component.on_order_since|date:"M j, Y" }}</span>{% endif %}</td>
+        <td>{{ p.component.on_order|qty }}{% if p.component.on_order_since %}<span class="sub">since {{ p.component.on_order_since|date:"M j, Y" }}</span>{% endif %}{% if p.component.on_hold %}<span class="sub on-hold" title="On Hold in Acumatica: not counted as on order, so the order qty includes it. Update this PO in Acumatica instead of creating a new one.">+ {{ p.component.on_hold|qty }} on hold<span class="hold-po">{{ p.component.on_hold_orders|join:", " }}</span></span>{% endif %}</td>
         <td>{{ p.component.in_receiving|qty }}</td>
         <td>{% if p.component.on_hand < 0 %}Back ordered{% else %}{{ p.months_of_supply|months }} mo{% endif %}</td>
       </tr></tbody>

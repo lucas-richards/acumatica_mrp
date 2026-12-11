@@ -9,7 +9,7 @@ from planning.models import FLAG_LABELS
 
 CSV_COLUMNS = [
     'Vendor', 'Vendor ID', 'Component', 'Description', 'Status', 'Monthly usage (2 year)', 'Months with use (of 24)', 'Monthly usage (6 months)', 'Monthly usage (custom)', 'Usage in use', 'Lead time (days)',
-    'Available / on hand', 'On order', 'On order since', 'In receiving', 'Months of supply',
+    'Available / on hand', 'On order', 'On order since', 'On hold', 'On hold POs', 'In receiving', 'Months of supply',
     'Reorder point (months)',
     'Order by', 'Order qty', 'Last order qty', 'Last order date', 'Months left when an order arrives', 'Months left with the suggested order', 'Impact (finished goods)', 'Flags',
 ]
@@ -39,7 +39,7 @@ def write_plan_csv(out, result) -> None:
         return (p.component.vendor_name or 'No vendor', p.component.vendor_id or '')
 
     for (vendor_name, vendor_id), rows in groupby(sorted(result.plans, key=vendor_key), key=vendor_key):
-        rows = list(rows)   # already in urgency order within each vendor (stable sort)
+        rows = list(rows)   # already in urgency order within each vendor (stable sort): lowest months of supply first
         for p in rows:
             c = p.component
             writer.writerow([
@@ -49,7 +49,8 @@ def write_plan_csv(out, result) -> None:
                 {'six': '6 months', 'two_year': '2 year', 'custom': 'custom'}[p.usage_basis],
                 c.lead_time_days if c.lead_time_days is not None else '',
                 _num(c.on_hand), _num(c.on_order),
-                c.on_order_since.isoformat() if c.on_order_since else '', _num(c.in_receiving),
+                c.on_order_since.isoformat() if c.on_order_since else '',
+                _num(c.on_hold) if c.on_hold else '', _safe(' '.join(c.on_hold_orders)), _num(c.in_receiving),
                 'back ordered' if c.on_hand < 0 else (_num(p.months_of_supply, 1) if p.months_of_supply is not None else 'no usage'),
                 _num(p.target_months, 1),
                 ('Now' if p.order_now else p.order_by_date.isoformat()) if p.order_by_date else '',

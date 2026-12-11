@@ -117,7 +117,17 @@ def build_plan_inputs(
     qty_on_order: dict[str, Decimal] = defaultdict(Decimal)
     on_order_since: dict[str, dt.date] = {}
     earliest_promised: dict[str, dt.date] = {}
+    # A PO on hold is planned as if it did not exist (so the suggestion covers it and the held PO is
+    # updated in Acumatica), but its quantity and order numbers are kept to show next to on order
+    qty_on_hold: dict[str, Decimal] = defaultdict(Decimal)
+    hold_orders: dict[str, list[str]] = defaultdict(list)
     for row in open_po_lines:
+        if row.get('on_hold'):
+            qty_on_hold[row['sku']] += to_decimal(row['qty_open']) or Decimal(0)
+            nbr = row.get('order_nbr')
+            if nbr and nbr not in hold_orders[row['sku']]:
+                hold_orders[row['sku']].append(nbr)
+            continue
         promised = to_date(row.get('promised_date'))
         if promised and (row['sku'] not in earliest_promised or promised < earliest_promised[row['sku']]):
             earliest_promised[row['sku']] = promised
@@ -197,6 +207,8 @@ def build_plan_inputs(
             vendor_name=vendor['name'] if vendor else vendor_id,
             on_hand=qty_on_hand.get(sku, Decimal(0)),
             on_order=qty_on_order.get(sku, Decimal(0)),
+            on_hold=qty_on_hold.get(sku, Decimal(0)),
+            on_hold_orders=tuple(sorted(hold_orders.get(sku, ()))),
             in_receiving=max(to_decimal(item.get('qty_receiving')) or Decimal(0), Decimal(0)),
             lead_time_days=days,
             lot_size=lot or to_decimal(item.get('lot_size')),
