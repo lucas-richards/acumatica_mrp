@@ -43,7 +43,7 @@ def item_report(result, sku, qty, needed_by=None, user=None):
 
 
 def vendor_report(result, vendor_id, qtys=None, user=None):
-    """The one-vendor report (every item of the vendor, lowest months of supply first), split into pages of
+    """The one-vendor report (every item of the vendor, in the plan table's order), split into pages of
     VENDOR_ROWS_PER_PAGE rows; None for an unknown vendor. qtys maps SKU to the order quantity to show."""
     mine = [p for p in result.all_plans if p.component.vendor_id == vendor_id]
     vendor = models.Vendor.objects.filter(vendor_id=vendor_id).first()
@@ -61,8 +61,7 @@ def vendor_report(result, vendor_id, qtys=None, user=None):
 
 
 def _report_rows(plans, qtys=None):
-    """Rows for a report sheet, in the plan table's order (lowest months of supply first), in pages."""
-    to_order = [p for p in plans if p.needs_order]
+    """Rows for a report sheet, in the plan table's order (lowest months left with an order of 0 first), in pages."""
     rows = []
     for p in sorted(plans, key=urgency_key):
         qty = parse_qty(qtys[p.sku]) if qtys and p.sku in qtys else (p.suggested_qty if p.needs_order else Decimal(0))
@@ -71,7 +70,7 @@ def _report_rows(plans, qtys=None):
                                     total=qty * price if price is not None else Decimal(0)))
     return {
         'pages': [rows[i:i + VENDOR_ROWS_PER_PAGE] for i in range(0, len(rows), VENDOR_ROWS_PER_PAGE)] or [[]],
-        'to_order_count': len(to_order),
+        'order_qty': sum((r.qty for r in rows), Decimal(0)),   # the sum of the Order qty column
         'order_total': sum((r.total for r in rows), Decimal(0)),
         'unpriced': sum(1 for r in rows if r.qty > 0 and r.price is None),
     }
@@ -97,6 +96,7 @@ def search_report(result, text, status='', qtys=None, user=None):
     vendor = models.Vendor.objects.filter(vendor_id=single).first() if single else None
     return {
         'search': text,
+        'status': status,
         'item_count': len(plans),
         'vendor_count': len(vendor_ids),
         'vendor_id': single or '',

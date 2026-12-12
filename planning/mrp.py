@@ -46,9 +46,9 @@ def demand_in_lead_time(usage_per_month: Decimal, lt_months: Decimal) -> Decimal
     return usage_per_month * lt_months
 
 
-def supply_position(on_hand: Decimal, on_order: Decimal, committed: Decimal,
-                    in_receiving: Decimal = ZERO) -> Decimal:
-    return on_hand + on_order + in_receiving - committed
+def supply_position(on_hand: Decimal, on_order: Decimal, in_receiving: Decimal = ZERO) -> Decimal:
+    """Available + on order + in Receiving. Sales orders are never taken off: usage already covers them."""
+    return on_hand + on_order + in_receiving
 
 
 def months_of_supply(supply: Decimal, usage_per_month: Decimal) -> Optional[Decimal]:
@@ -130,7 +130,7 @@ def build_usage(
     bom_lines: Iterable[BomLine],
     finished_goods: dict[str, FinishedGood],
 ) -> list[FgUsage]:
-    """Each finished good that uses the component, with the open orders for it that have no production order."""
+    """Each finished good that uses the component, with its quantity on open sales orders (for information)."""
     rows: list[FgUsage] = []
     for line in bom_lines:
         if line.component_sku != component_sku:
@@ -144,10 +144,9 @@ def build_usage(
             fg_on_hand=fg.on_hand,
             last_run_qty=fg.last_run_qty,
             last_run_date=fg.last_run_date,
-            fg_unproduced_orders=fg.unproduced_orders,
-            component_qty=fg.unproduced_orders * line.qty_per,
+            fg_on_sales_order=fg.on_sales_order,
         ))
-    rows.sort(key=lambda r: (-r.component_qty, r.fg_sku))
+    rows.sort(key=lambda r: (-r.fg_on_sales_order, r.fg_sku))
     return rows
 
 
@@ -176,6 +175,8 @@ def plan_component(
         flags.add(Flag.NO_VENDOR)
     elif component.vendor_from_last_po:
         flags.add(Flag.VENDOR_FROM_LAST_PO)
+    if component.vendor_id and not component.vendor_active:
+        flags.add(Flag.INACTIVE_VENDOR)
 
     lt_months = lead_time_months(component.lead_time_days)
     # A bought finished good has nothing built from it to show
@@ -191,9 +192,6 @@ def plan_component(
         if Flag.VENDOR_MISMATCH.value not in component.acked_warnings:
             flags.add(Flag.VENDOR_MISMATCH)
 
-    # Usage is the issue history. Open orders for finished goods with no production order yet are not in
-    # that history, so the components they need are committed against supply.
-    committed = sum((r.component_qty for r in breakdown), ZERO)
     has_history = component.issue_demand_per_month is not None
     usage, basis = chosen_usage(component)
     if not breakdown and not has_history and not component.is_finished_good:
@@ -201,9 +199,9 @@ def plan_component(
     if (breakdown or has_history) and usage <= 0:
         flags.add(Flag.NO_USAGE)
 
-    supply = supply_position(component.on_hand, component.on_order, committed, component.in_receiving)
+    supply = supply_position(component.on_hand, component.on_order, component.in_receiving)
     # Months of supply counts only what is in the building: available + in Receiving (not open orders)
-    stock_now = component.on_hand + component.in_receiving - committed
+    stock_now = component.on_hand + component.in_receiving
     mos = months_of_supply(stock_now, usage)
     # Months left when the first order arrives: counted up to its promised date (the lead time without one)
     promised = component.earliest_promised
@@ -237,7 +235,6 @@ def plan_component(
         usage_basis=basis,
         lead_time_months=lt_months,
         demand_in_lead_time=demand_in_lead_time(usage, lt_months),
-        committed=committed,
         supply_position=supply,
         months_of_supply=mos,
         arrival_months=horizon,
@@ -252,10 +249,13 @@ def plan_component(
 
 
 def urgency_key(plan: ComponentPlan):
-    """The order of the plan table and the reports: lowest months of supply first (back ordered, i.e.
-    negative, on top; no usage, i.e. None, at the bottom), then the earliest order-by date, then SKU."""
+    """The order of the plan table and the reports: lowest "months left with this order" first, counted
+    with an order qty of 0 so quantities typed later never move an item: (available + on order + in
+    Receiving - lead time x usage) / usage. Items it cannot be worked out for (no lead time or no usage)
+    go last; ties by the earliest order-by date, then SKU."""
+    months_left = plan.months_at_arrival_with(Decimal(0))
     return (
-        plan.months_of_supply if plan.months_of_supply is not None else Decimal('Infinity'),
+        months_left if months_left is not None else Decimal('Infinity'),
         plan.order_by_date or dt.date.max,
         plan.sku,
     )

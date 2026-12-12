@@ -42,6 +42,7 @@ class Flag(str, Enum):
     NO_DEFAULT_VENDOR = 'no_default_vendor'  # the item has vendors but none is marked default
     VENDOR_MISMATCH = 'vendor_mismatch'      # the last PO went to a vendor other than the default
     VENDOR_FROM_LAST_PO = 'vendor_from_last_po'  # no vendor set up: the last PO's vendor is used for now
+    INACTIVE_VENDOR = 'inactive_vendor'      # the item's vendor is not Active in Acumatica
 
 
 FLAG_LABELS = {
@@ -55,6 +56,7 @@ FLAG_LABELS = {
     Flag.NO_DEFAULT_VENDOR: 'No default vendor',
     Flag.VENDOR_MISMATCH: 'Last PO vendor differs from default',
     Flag.VENDOR_FROM_LAST_PO: 'Temporary: no vendor set up, using the last PO vendor',
+    Flag.INACTIVE_VENDOR: 'Vendor inactive in Acumatica',
 }
 
 
@@ -66,7 +68,7 @@ class FinishedGood:
     demand_per_month: Optional[Decimal] = None   # None = no demand data
     last_run_qty: Optional[Decimal] = None       # quantity of the last completed production run
     last_run_date: Optional[dt.date] = None
-    unproduced_orders: Decimal = Decimal('0')    # open sales order qty with no production order behind it
+    on_sales_order: Decimal = Decimal('0')       # qty on open sales orders: shown only, never planned with
 
 
 @dataclass(frozen=True)
@@ -82,6 +84,7 @@ class ComponentInput:
     description: str = ''
     vendor_id: Optional[str] = None
     vendor_name: Optional[str] = None
+    vendor_active: bool = True                   # False when the vendor is not Active in Acumatica
     on_hand: Decimal = Decimal('0')
     on_order: Decimal = Decimal('0')             # open POs still to receive, not counting POs on hold
     on_hold: Decimal = Decimal('0')              # still to receive on POs that are On Hold: shown, never planned with
@@ -120,8 +123,7 @@ class FgUsage:
     fg_on_hand: Decimal
     last_run_qty: Optional[Decimal]
     last_run_date: Optional[dt.date]
-    fg_unproduced_orders: Decimal    # open sales orders of the finished good with no production order
-    component_qty: Decimal           # component needed by those orders
+    fg_on_sales_order: Decimal       # qty of the finished good on open sales orders (shown only)
 
     @property
     def months_of_stock(self) -> Optional[Decimal]:
@@ -149,7 +151,6 @@ class ComponentPlan:
     usage_basis: str                         # the basis that was actually used (see BASES)
     lead_time_months: Decimal
     demand_in_lead_time: Decimal
-    committed: Decimal                       # needed by open orders that have no production order
     supply_position: Decimal
     months_of_supply: Optional[Decimal]      # None = infinite (no usage); available + in Receiving only
     arrival_months: Decimal                  # months until the first open order is promised (lead time when none)

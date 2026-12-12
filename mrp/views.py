@@ -43,12 +43,14 @@ def _plan_context(request):
     for p in result.all_plans:
         vendor_id = p.component.vendor_id
         if vendor_id and p.needs_order:
-            names[vendor_id] = p.component.vendor_name or vendor_id
+            names[vendor_id] = (p.component.vendor_name or vendor_id) + ('' if p.component.vendor_active else ' (inactive)')
             counts[vendor_id] = counts.get(vendor_id, 0) + 1
     if options.vendor_id and options.vendor_id not in names:
         # Keep the vendor you picked visible even when nothing is due for it
-        names[options.vendor_id] = next((p.component.vendor_name for p in result.all_plans
-                                         if p.component.vendor_id == options.vendor_id), options.vendor_id)
+        names[options.vendor_id] = next(((p.component.vendor_name or options.vendor_id)
+                                         + ('' if p.component.vendor_active else ' (inactive)')
+                                         for p in result.all_plans if p.component.vendor_id == options.vendor_id),
+                                        options.vendor_id)
         counts[options.vendor_id] = 0
     ranked = sorted(names, key=lambda v: (-counts[v], names[v].lower()))
     return {
@@ -103,14 +105,14 @@ def _typed_qtys(request) -> dict:
 @viewer_required
 def search_report(request):
     """A report of the items matching the table's search box (and status list): same sheet as the vendor
-    report, but the items may come from several vendors, so there is no schedule and no draft email."""
+    report, but the items may come from several vendors, so there is no schedule."""
     text = request.GET.get('q', '').strip()
     if not text:
         return HttpResponse('<p class="sheet-hint">Type something in the search box first: the report lists '
                             'the items that match it.</p>')
     context = reports.search_report(_result(request), text, request.GET.get('status', ''), qtys=_typed_qtys(request),
                                     user=request.user)
-    context['can_draft'] = False
+    context['can_draft'] = is_planner(request.user)
     return render(request, 'mrp/_vendor_report.html', context)
 
 
@@ -188,16 +190,22 @@ def report_draft(request):
     kind = request.POST.get('kind')
     if kind == 'vendor':
         try:
-            qtys = json.loads(request.POST.get('qtys') or '{}')
-        except ValueError:
-            qtys = {}
-        try:
-            made = vendor_drafts.vendor_draft(result, request.POST.get('key', ''), qtys=qtys, user=request.user)
+            made = vendor_drafts.vendor_draft(result, request.POST.get('key', ''), qtys=_json_qtys(request.POST.get('qtys')),
+                                              user=request.user)
         except drafts.DraftError as error:
             return JsonResponse({'ok': False, 'message': str(error)}, status=502)
         if made is None:
             raise Http404('Unknown vendor')
         signed, to, _subject = made
+    elif kind == 'search':
+        text = request.POST.get('key', '').strip()
+        if not text:
+            return JsonResponse({'ok': False, 'message': 'Type something in the search box first.'}, status=400)
+        try:
+            signed, to, _subject = vendor_drafts.search_draft(result, text, request.POST.get('status', ''),
+                                                              qtys=_json_qtys(request.POST.get('qtys')), user=request.user)
+        except drafts.DraftError as error:
+            return JsonResponse({'ok': False, 'message': str(error)}, status=502)
     else:
         sku = request.POST.get('key', '')
         try:
@@ -322,3 +330,12 @@ def refresh_status(request):
     response = HttpResponse('')
     response['HX-Refresh'] = 'true'
     return response
+
+
+def _json_qtys(raw):
+    """The report's quantities sent as JSON {sku: qty}; anything else counts as none."""
+    try:
+        qtys = json.loads(raw or '{}')
+    except ValueError:
+        return {}
+    return qtys if isinstance(qtys, dict) else {}

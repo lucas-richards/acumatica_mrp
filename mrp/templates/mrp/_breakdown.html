@@ -11,8 +11,7 @@
         <th scope="col" class="num">Months of stock</th>
         <th scope="col" class="num">Last production run</th>
         <th scope="col" class="num" title="Component used if the finished good is produced again in the size of its last run">Component for a run</th>
-        <th scope="col" class="num" title="Open sales orders that have no production order">On order, no production</th>
-        <th scope="col" class="num">Component needed</th>
+        <th scope="col" class="num" title="Quantity of the finished good on open sales orders. For information only: it does not change any other number.">On sales order</th>
       </tr>
     </thead>
     <tbody>
@@ -25,18 +24,12 @@
         <td class="num">{% if r.months_of_stock is None %}<span class="muted">—</span>{% elif r.is_low %}<span class="text-danger strong">{{ r.months_of_stock|months }} mo</span><span class="sub">low</span>{% else %}{{ r.months_of_stock|months }} mo{% endif %}</td>
         <td class="num">{% if r.last_run_qty is None %}<span class="muted">—</span>{% else %}{{ r.last_run_qty|qty }}<span class="sub">{{ r.last_run_date|date:"M j, Y" }}</span>{% endif %}</td>
         <td class="num">{% if r.last_run_component_qty is None %}<span class="muted">—</span>{% else %}{{ r.last_run_component_qty|qty }}{% endif %}</td>
-        <td class="num">{% if r.fg_unproduced_orders %}{{ r.fg_unproduced_orders|qty }}{% else %}<span class="muted">0</span>{% endif %}</td>
-        <td class="num">{% if r.component_qty %}{{ r.component_qty|qty }}{% else %}<span class="muted">0</span>{% endif %}</td>
+        <td class="num">{% if r.fg_on_sales_order %}{{ r.fg_on_sales_order|qty }}{% else %}<span class="muted">0</span>{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>
     <tfoot>
-      <tr><td colspan="9" class="muted">Monthly usage ({{ plan.usage_per_month|qty }}) is the trailing average of inventory issues (lines of type Issue). A finished good with one month of stock or less is marked low. Quantities on open orders with no production order are not in that history yet, so they are taken off the supply.</td></tr>
-      <tr>
-        <th scope="row">Total</th>
-        <td colspan="7"></td>
-        <td class="num strong">{{ plan.committed|qty }}</td>
-      </tr>
+      <tr><td colspan="8" class="muted">Monthly usage ({{ plan.usage_per_month|qty }}) is the trailing average of inventory issues (lines of type Issue). A finished good with one month of stock or less is marked low. On sales order is shown for information only: it is not taken off available and does not change months of supply or the suggestion.</td></tr>
     </tfoot>
   </table>
 </div>

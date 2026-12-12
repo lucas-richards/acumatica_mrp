@@ -1,5 +1,5 @@
 {% load mrp_format %}
-{% if can_draft %}
+{% if can_draft and not search %}
 <form class="schedule-bar" data-schedule-form data-url="{% url 'mrp:vendor_schedule' %}">
   <input type="hidden" name="vendor_id" value="{{ vendor_id }}">
   <label>Order every <input type="number" name="order_every_days" min="1" max="90" value="{{ schedule.order_every_days|default:14 }}" class="schedule-days"> days</label>
@@ -10,9 +10,9 @@
 </form>
 {% endif %}
 {% for page in pages %}
-<article class="sheet sheet-vendor-report" data-vendor="{{ vendor_id }}" data-vendor-name="{% if search %}Search report {{ search }}{% else %}{{ vendor_name }}{% endif %}" data-sku="{{ vendor_id }}"{% if can_draft %} data-draft-url="{% url 'mrp:report_draft' %}" data-can-draft="vendor"{% endif %}>
+<article class="sheet sheet-vendor-report" data-vendor="{{ vendor_id }}" data-vendor-name="{% if search %}Purchasing recommendation {{ search }}{% else %}{{ vendor_name }}{% endif %}" data-sku="{{ vendor_id }}"{% if search %} data-search="{{ search }}" data-status="{{ status }}"{% endif %}{% if can_draft %} data-draft-url="{% url 'mrp:report_draft' %}" data-can-draft="{% if search %}search{% else %}vendor{% endif %}"{% endif %}>
   <header class="sheet-head">
-    <h2>{% if search %}Search report: “{{ search }}”{% else %}Vendor purchasing recommendation{% endif %}</h2>
+    <h2>{% if search %}Purchasing recommendation{% else %}Vendor purchasing recommendation{% endif %}</h2>
     <dl class="sheet-meta">
       <div><dt>Date</dt><dd>{{ today|date:"F j, Y" }}</dd></div>
       <div><dt>Prepared by</dt><dd>{{ requested_by|default:"—" }}</dd></div>
@@ -21,8 +21,8 @@
   </header>
 
   <section class="sheet-item">
-    <div class="sheet-top"><p class="sheet-sku">{% if search %}“{{ search }}”{% else %}{{ vendor_name }}{% endif %}</p>{% if search %}<span class="sheet-count">{{ item_count }} item{{ item_count|pluralize }}</span>{% endif %}<span class="sheet-count">{{ to_order_count }} item{{ to_order_count|pluralize }} to order</span><span class="sheet-count">Order total <strong data-order-total>${{ order_total|floatformat:"2g" }}</strong></span></div>
-    <p class="sheet-vendor">{% if search and vendor_count != 1 %}{{ vendor_count }} vendor{{ vendor_count|pluralize }}{% else %}{% if search %}Vendor {{ vendor_name }} · {% endif %}Vendor ID {{ vendor_id }}{% endif %}{% if vendor and vendor.lead_time_days %} · Vendor lead time {{ vendor.lead_time_days|lead_time }}{% endif %}{% if vendor and vendor.email %} · {{ vendor.email }}{% endif %}</p>
+    <div class="sheet-top"><p class="sheet-sku">{% if search %}“{{ search }}”{% else %}{{ vendor_name }}{% endif %}</p>{% if search %}<span class="sheet-count">{{ item_count }} item{{ item_count|pluralize }}</span>{% endif %}<span class="sheet-count">Qty to order <strong data-order-qty>{{ order_qty|qty }}</strong></span><span class="sheet-count">Order total <strong data-order-total>${{ order_total|floatformat:"2g" }}</strong></span></div>
+    <p class="sheet-vendor">{% if search and vendor_count != 1 %}{{ vendor_count }} vendor{{ vendor_count|pluralize }}{% else %}{% if search %}Vendor {{ vendor_name }} · {% endif %}Vendor ID {{ vendor_id }}{% endif %}{% if vendor and not vendor.active %} · <strong class="on-hold">Inactive in Acumatica</strong>{% endif %}{% if vendor and vendor.lead_time_days %} · Vendor lead time {{ vendor.lead_time_days|lead_time }}{% endif %}{% if vendor and vendor.email %} · {{ vendor.email }}{% endif %}</p>
   </section>
 
   <section>

@@ -23,7 +23,7 @@ class FormulaTests(unittest.TestCase):
         self.assertEqual(mrp.demand_in_lead_time(D(110), D(4)), D(440))
 
     def test_supply_position(self):
-        self.assertEqual(mrp.supply_position(D(50), D(30), D(120)), D(-40))
+        self.assertEqual(mrp.supply_position(D(50), D(30)), D(80))
 
     def test_months_of_supply(self):
         self.assertEqual(mrp.months_of_supply(D(220), D(110)), D(2))
@@ -98,7 +98,6 @@ class PlanComponentTests(unittest.TestCase):
     def test_basic_plan(self):
         p = self.plan(component(on_hand=D(60), on_order=D(5)))
         self.assertEqual(p.usage_per_month, D(20))
-        self.assertEqual(p.committed, D(0))
         self.assertEqual(p.supply_position, D(65))
         self.assertEqual(p.months_of_supply, D(3))      # available only: 60 / 20, the order is not counted
         self.assertEqual(p.lead_time_months, D(3))
@@ -114,15 +113,16 @@ class PlanComponentTests(unittest.TestCase):
         self.assertEqual(p.usage_per_month, D(7))
         self.assertEqual(self.plan(component(issue_demand_per_month=None)).usage_per_month, D(0))
 
-    def test_open_orders_without_production_are_committed(self):
+    def test_sales_orders_are_shown_but_change_nothing(self):
         bom = [BomLine('FG1', 'C1', D(2)), BomLine('FG2', 'C1', D(1))]
-        fgs = [FinishedGood('FG1', 'One', unproduced_orders=D(5)), FinishedGood('FG2', 'Two', unproduced_orders=D(3))]
+        none = self.plan(component(on_hand=D(100)), bom=bom, fgs=[FinishedGood('FG1', 'One'), FinishedGood('FG2', 'Two')])
+        fgs = [FinishedGood('FG1', 'One', on_sales_order=D(3)), FinishedGood('FG2', 'Two', on_sales_order=D(5))]
         p = self.plan(component(on_hand=D(100)), bom=bom, fgs=fgs)
-        self.assertEqual([r.fg_sku for r in p.breakdown], ['FG1', 'FG2'])   # largest need first
-        self.assertEqual(p.breakdown[0].component_qty, D(10))
-        self.assertEqual(p.committed, D(13))
-        self.assertEqual(p.supply_position, D(87))
-        self.assertEqual(p.usage_per_month, D(20))   # unchanged by the open orders
+        self.assertEqual([r.fg_sku for r in p.breakdown], ['FG2', 'FG1'])   # most on sales orders first
+        self.assertEqual([r.fg_on_sales_order for r in p.breakdown], [D(5), D(3)])
+        for attr in ('supply_position', 'months_of_supply', 'months_at_arrival', 'needed', 'suggested_qty',
+                     'status', 'order_by_date', 'usage_per_month'):
+            self.assertEqual(getattr(p, attr), getattr(none, attr), attr)
 
     def test_breakdown_shows_fg_stock_and_last_run(self):
         fgs = [FinishedGood('FG1', 'One', on_hand=D(30), demand_per_month=D(40), last_run_qty=D(100),
@@ -174,7 +174,7 @@ class PlanComponentTests(unittest.TestCase):
         p = self.plan(component(on_hand=D(10), on_order=D(5), in_receiving=D(45)))
         self.assertEqual(p.supply_position, D(60))      # 10 + 5 + 45
         self.assertEqual(p.months_of_supply, D('2.75'))   # (10 + 45) / 20, on order not counted
-        self.assertEqual(mrp.supply_position(D(10), D(5), D(0), D(45)), D(60))
+        self.assertEqual(mrp.supply_position(D(10), D(5), D(45)), D(60))
 
     def test_months_left_needs_a_lead_time_and_a_demand(self):
         ok = self.plan(component(on_hand=D(100)))
@@ -200,13 +200,6 @@ class PlanComponentTests(unittest.TestCase):
         self.assertEqual(p.months_at_arrival_with(D(0)), D(5))        # (160 - 60) / 20
         self.assertEqual(p.months_at_arrival_with(D(100)), D(10))     # (160 + 100 - 60) / 20
 
-    def test_open_orders_do_not_change_months_left(self):
-        bom = [BomLine('FG1', 'C1', D(2))]
-        none = self.plan(component(on_hand=D(100)), bom=bom, fgs=[FinishedGood('FG1', 'One')])
-        orders = self.plan(component(on_hand=D(100)), bom=bom, fgs=[FinishedGood('FG1', 'One', unproduced_orders=D(30))])
-        self.assertEqual(orders.committed, D(60))
-        self.assertLess(orders.supply_position, none.supply_position)       # months of supply still counts them
-        self.assertEqual(orders.months_at_arrival, none.months_at_arrival)
 
     def test_less_usage_never_means_fewer_months_left_when_stock_is_not_negative(self):
         for on_hand in (D(0), D(15), D(250), D(5000)):

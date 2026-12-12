@@ -23,16 +23,15 @@ def load_inputs(today=TODAY):
     issues = demand.trailing_invoices(
         [MonthlyQty(r['sku'], to_date(r['month']), to_decimal(r['qty']))
          for r in data['demand'] if r['source'] == demand.ISSUE_SOURCE], today, 6)
-    unproduced = {}
-    for source, sign in (('open_so', 1), ('open_po', -1)):
-        for r in data['demand']:
-            if r['source'] == source:
-                unproduced[r['sku']] = unproduced.get(r['sku'], D(0)) + sign * to_decimal(r['qty'])
+    on_so = {}
+    for r in data['demand']:
+        if r['source'] == 'open_so':
+            on_so[r['sku']] = on_so.get(r['sku'], D(0)) + to_decimal(r['qty'])
     return build_plan_inputs(
         stock_items=data['stock_items'], on_hand=data['on_hand'], open_po_lines=data['open_po_lines'],
         bom=data['bom'], vendors=data['vendors'], item_vendors=data['item_vendors'],
         po_history=data['po_history'], fg_demand=fg_demand, issue_demand=issues,
-        unproduced_orders={k: v for k, v in unproduced.items() if v > 0},
+        on_sales_order={k: v for k, v in on_so.items() if v > 0},
     )
 
 
@@ -58,31 +57,28 @@ class SampleDataTests(unittest.TestCase):
         self.assertEqual(p.lead_time_months, D(4))
         self.assertEqual(p.demand_in_lead_time, D(440))
         self.assertEqual(p.component.on_hand + p.component.on_order, D(80))
-        self.assertEqual(p.committed, D(55))      # open orders for FG-100 and FG-400 with no production order
-        self.assertEqual(p.supply_position, D(25))
-        self.assertEqual(round(p.months_of_supply, 2), D('-0.05'))   # available + in Receiving less the 55 committed, no on order
+        self.assertEqual(p.supply_position, D(80))   # sales orders are not taken off
+        self.assertEqual(round(p.months_of_supply, 2), D('0.45'))   # available + in Receiving, no on order
         self.assertEqual(p.status, Status.STOCKOUT_RISK)
         self.assertTrue(p.order_now)
         self.assertEqual(p.component.last_po_qty, D(600))
         self.assertEqual(round(p.target_months, 2), D('5.33'))   # 4 months lead time + a third to prepare
-        self.assertEqual(round(p.needed, 1), D('561.7'))
-        self.assertEqual(p.suggested_qty, D(600))
+        self.assertEqual(round(p.needed, 1), D('506.7'))
+        self.assertEqual(p.suggested_qty, D(550))
 
     def test_bearing_breakdown(self):
         _, _, by_sku = run()
         rows = {r.fg_sku: r for r in by_sku['COMP-2250'].breakdown}
         self.assertEqual(rows['FG-100'].qty_per, D(2))
-        self.assertEqual(rows['FG-100'].fg_unproduced_orders, D(20))   # 30 on order less 10 in production
-        self.assertEqual(rows['FG-100'].component_qty, D(40))
-        self.assertEqual(rows['FG-400'].fg_unproduced_orders, D(15))
-        self.assertEqual(rows['FG-400'].component_qty, D(15))
+        self.assertEqual(rows['FG-100'].fg_on_sales_order, D(30))   # all open sales orders, production not subtracted
+        self.assertEqual(rows['FG-400'].fg_on_sales_order, D(15))
 
     def test_suggested_quantities(self):
         _, _, by_sku = run()
         # needed by the reorder point, raised to the lead time's demand plus 20% where that is more:
-        # 2250: 561.7 -> 600 (floor 1.2 x 110 x 4 = 528); 2310: 158 -> 340 (336, lot 10); 4408: 174.7 -> 225
+        # 2250: 506.7 -> 550 (floor 1.2 x 110 x 4 = 528, lot 50); 2310: 158 -> 340 (336, lot 10); 4408: 174.7 -> 225
         # (211.2, lot 25); 3105: 615 -> 1,300 (1,260, lot 50); 3120: 96.7 -> 320 (312, lot 10)
-        expected = {'COMP-2250': 600, 'COMP-2310': 340, 'COMP-4408': 225, 'COMP-3105': 1300, 'COMP-3120': 320}
+        expected = {'COMP-2250': 550, 'COMP-2310': 340, 'COMP-4408': 225, 'COMP-3105': 1300, 'COMP-3120': 320}
         for sku, qty in expected.items():
             self.assertEqual(by_sku[sku].suggested_qty, D(qty), sku)
         for sku in ('COMP-5010', 'COMP-5020', 'COMP-4410', 'COMP-6010', 'COMP-3150', 'COMP-6001'):
@@ -125,8 +121,8 @@ class SampleDataTests(unittest.TestCase):
 
     def test_order_by_dates(self):
         _, _, by_sku = run()
-        self.assertEqual(by_sku['COMP-2310'].order_by_date, dt.date(2026, 10, 1))
-        self.assertEqual(by_sku['COMP-3105'].order_by_date, dt.date(2026, 9, 21))
+        self.assertEqual(by_sku['COMP-2310'].order_by_date, dt.date(2026, 10, 16))
+        self.assertEqual(by_sku['COMP-3105'].order_by_date, dt.date(2026, 10, 2))
         self.assertEqual(by_sku['COMP-3120'].order_by_date, dt.date(2026, 10, 23))
         self.assertEqual(by_sku['COMP-5010'].order_by_date, dt.date(2026, 11, 15))
 
@@ -141,11 +137,9 @@ class SampleDataTests(unittest.TestCase):
         self.assertEqual(s.vendor_count, 3)
 
     def test_urgency_order(self):
-        # Lowest months of supply first; items with no usage (None) last
+        # Lowest months left with an order of 0 first; items it cannot be worked out for last
         _, plans, _ = run()
-        self.assertEqual([p.sku for p in plans[:5]],
-                         ['COMP-2250', 'COMP-5010', 'COMP-4408', 'COMP-5020', 'COMP-6010'])
-        months = [p.months_of_supply for p in plans]
+        months = [p.months_at_arrival_with(D(0)) for p in plans]
         known = [m for m in months if m is not None]
         self.assertEqual(known, sorted(known))
         self.assertEqual(months[len(known):], [None] * (len(months) - len(known)))
@@ -158,7 +152,7 @@ class SampleDataTests(unittest.TestCase):
         self.assertEqual(cards['Cascade Cable Co'].status, ReminderStatus.ORDER_NOW)
         self.assertEqual(cards['Cascade Cable Co'].components_due, 1)
         self.assertEqual(cards['Northwest Metals'].status, ReminderStatus.ORDER_NOW)
-        self.assertEqual(cards['Northwest Metals'].next_order_by, dt.date(2026, 9, 21))
+        self.assertEqual(cards['Northwest Metals'].next_order_by, dt.date(2026, 10, 2))
         self.assertEqual(cards['Northwest Metals'].components_due, 2)
         # Nothing is due for these two, so nothing to remind about even with a wider window
         for name in ('Inland Fasteners', 'Summit Seals'):

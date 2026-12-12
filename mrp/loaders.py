@@ -63,6 +63,11 @@ def _bool(v):
     return _str(v).lower() in ('true', '1', 'yes', 'y')
 
 
+def _bool_true(v):
+    """A yes/no that is yes when missing (files without the column)."""
+    return True if v is None or v == '' else _bool(v)
+
+
 def _kind(v):
     v = _str(v).lower()
     if v in ('component', 'finished_good'):
@@ -80,7 +85,8 @@ def _source(v):
 # dataset -> (model, {field: (converter, required)})
 DATASETS: dict[str, tuple[type, dict[str, tuple[Any, bool]]]] = {
     'vendors': (models.Vendor, {
-        'vendor_id': (_str, True), 'name': (_str, True), 'lead_time_days': (_int, False), 'email': (_opt_str, False)}),
+        'vendor_id': (_str, True), 'name': (_str, True), 'lead_time_days': (_int, False), 'email': (_opt_str, False),
+        'active': (_bool_true, False)}),
     'stock_items': (models.StockItem, {
         'sku': (_str, True), 'description': (_opt_str, False), 'item_class': (_opt_str, False),
         'kind': (_kind, True), 'uom': (_opt_str, False), 'lot_size': (_decimal, False),

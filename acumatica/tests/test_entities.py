@@ -73,8 +73,9 @@ def base_records():
             item('C-OIL', base='L', conversions=[conv('ML', 1000, op='Divide', to='L')]),
             item('UNRELATED'),
         ],
-        'Vendor': [{'VendorID': 'V1', 'VendorName': 'Bolt Co', 'LeadTimedays': None},
-                   {'VendorID': 'V2', 'VendorName': 'Plate Co', 'LeadTimedays': 30}],
+        'Vendor': [{'VendorID': 'V1', 'VendorName': 'Bolt Co', 'LeadTimedays': None, 'Status': 'Active'},
+                   {'VendorID': 'V2', 'VendorName': 'Plate Co', 'LeadTimedays': 30, 'Status': 'Active'},
+                   {'VendorID': 'V9', 'VendorName': 'Old Co', 'LeadTimedays': 10, 'Status': 'Inactive'}],
         'PurchaseOrder': [
             {'OrderNbr': 'PO1', 'Type': 'Normal', 'Status': 'Open', 'Date': '2026-09-01T00:00:00-07:00', 'VendorID': 'V1',
              'Details': [
@@ -144,6 +145,12 @@ def run(records=None, sources=('trailing_invoices',), deny=()):
 
 
 class UnitsTests(unittest.TestCase):
+    def test_vendors_of_every_status_are_loaded(self):
+        result, client = run()
+        vendors = {v['vendor_id']: v['active'] for v in result.data['vendors']}
+        self.assertEqual(vendors, {'V1': True, 'V2': True, 'V9': False})
+        self.assertIn(('default', 'Vendor', ''), client.calls)          # no status filter
+
     def test_conversions(self):
         u = Units()
         u.add_item('A', 'EACH', [conv('BOX', 12), conv('PACK', 2, op='Divide'), conv('BOX', 5, to='KG')])

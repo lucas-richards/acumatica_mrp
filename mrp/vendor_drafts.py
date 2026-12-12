@@ -22,3 +22,17 @@ def vendor_draft(result, vendor_id, *, qtys=None, user=None, prepared_by='', not
     to = context['vendor'].email if context['vendor'] else ''
     signed = drafts.save_draft(subject=subject, to=to, pdf=pdf, filename=filename, sender_name=context['requested_by'])
     return signed, to, subject
+
+
+def search_draft(result, text, status='', *, qtys=None, user=None, today=None):
+    """Save the search report (the items matching the table's search box) as a draft. It is addressed to the
+    vendor when every item has the same one, else the recipient is left empty. Returns (signed, to, subject)."""
+    context = reports.search_report(result, text, status, qtys=qtys, user=user)
+    today = today or context['today']
+    pdf = pdf_reports.vendor_pdf(context)
+    label = context['vendor_name'] if context['vendor_count'] == 1 and context['vendor_name'] else context['search']
+    subject = f"Purchasing recommendation - {label} - {today:%b} {today.day}, {today.year}"
+    filename = re.sub(r'[\\/:*?"<>|]+', ' ', f"Purchasing recommendation {context['search']}").strip() + '.pdf'
+    to = context['vendor'].email if context['vendor'] else ''
+    signed = drafts.save_draft(subject=subject, to=to, pdf=pdf, filename=filename, sender_name=context['requested_by'])
+    return signed, to, subject

@@ -129,6 +129,23 @@ class PlanPageTests(TestCase):
         self.assertEqual(chips['Summit Seals'], 0)
         self.assertEqual({p.component.vendor_id for p in response.context['result'].plans}, {'SUMSEA'})
 
+    def test_inactive_vendor_is_kept_filterable_and_flagged(self, _today):
+        models.Vendor.objects.filter(vendor_id='PACDRV').update(active=False)
+        self.client.force_login(self.viewer)
+        response = self.client.get(reverse('mrp:plan'), {'vendor': 'PACDRV'})
+        self.assertEqual({p.component.vendor_id for p in response.context['result'].plans}, {'PACDRV'})
+        chips = {name: count for _, name, count, _ in response.context['vendor_chips']}
+        self.assertIn('Pacific Drives (inactive)', chips)
+        self.assertContains(response, 'Vendor inactive in Acumatica')
+        bearing = next(p for p in response.context['result'].plans if p.sku == 'COMP-2250')
+        self.assertIn('inactive_vendor', {f.value for f in bearing.flags})
+        report = self.client.get(reverse('mrp:vendor_report', args=['PACDRV']))
+        self.assertContains(report, 'Inactive in Acumatica')
+        # a vendor only the items know about (not in the vendor list at all) can still be picked
+        models.Vendor.objects.filter(vendor_id='PACDRV').delete()
+        response = self.client.get(reverse('mrp:plan'), {'vendor': 'PACDRV'})
+        self.assertEqual({p.component.vendor_id for p in response.context['result'].plans}, {'PACDRV'})
+
     def test_manufactured_components_not_on_purchasing(self, _today):
         models.StockItem.objects.filter(sku='COMP-2250').update(replenishment_source='Manufacturing')
         models.StockItem.objects.filter(sku='COMP-2310').update(replenishment_source='Mixed')
@@ -210,7 +227,7 @@ class PlanPageTests(TestCase):
         self.assertContains(response, '<span class="receiving">120</span>')
         bearing = next(p for p in response.context['result'].plans if p.sku == 'COMP-2250')
         self.assertEqual(bearing.component.in_receiving, 120)
-        self.assertEqual(bearing.supply_position, 145)      # 80 on hand and on order + 120 - 55 on open orders
+        self.assertEqual(bearing.supply_position, 200)      # 80 on hand and on order + 120; sales orders not taken off
 
     def test_header_explanations_and_sticky_header(self, _today):
         self.client.force_login(self.viewer)
@@ -736,7 +753,7 @@ class ExportTests(TestCase):
         self.assertEqual(vendors, sorted(vendors))
         bearing = next(r for r in data if r[2] == 'COMP-2250')
         self.assertEqual((bearing[4], bearing[11], bearing[12], bearing[19], bearing[20], bearing[21], bearing[23]),
-                         ('Stockout risk', '50', '30', 'Now', '600', '600', '-0.3'))
+                         ('Stockout risk', '50', '30', 'Now', '550', '600', '-0.3'))
         subtotals = {r[0]: r[3] for r in rows if len(r) > 2 and r[2] == 'SUBTOTAL'}
         self.assertEqual(sum(int(v.split()[0]) for v in subtotals.values()), 5)
 
@@ -811,7 +828,6 @@ class SyncTests(TestCase):
         self.assertEqual(bolt.usage_per_month, D(999) / 6)
         self.assertEqual(bolt.component.lead_time_days, 16)
         self.assertEqual(bolt.component.on_order, 200)
-        self.assertEqual(bolt.committed, 0)   # FG-1's open sales orders already have production orders
         plate = next(p for p in result.all_plans if p.sku == 'C-PLATE')
         self.assertEqual(plate.component.lead_time_days, 30)   # vendor default
         # Plate usage = assembly out only (30 consumed - 5 returned) / 6 months
@@ -819,7 +835,7 @@ class SyncTests(TestCase):
         # FG-1: invoices (8 - 2 credit) / 6, assembly out none; 4 on sales orders, all within the 12 to produce
         fg1 = next(f for f in result.inputs.finished_goods if f.sku == 'FG-1')
         self.assertEqual(fg1.demand_per_month, D(1))
-        self.assertEqual(fg1.unproduced_orders, 0)
+        self.assertEqual(fg1.on_sales_order, 4)   # shown only
         # SA-1 is also a kit component: 3 consumed by an assembly + 1 disassembled over 6 months, no invoices
         sa1 = next(f for f in result.inputs.finished_goods if f.sku == 'SA-1')
         self.assertEqual(sa1.demand_per_month, D(4) / 6)
@@ -999,11 +1015,34 @@ class SearchReportTests(TestCase):
         response = self.client.get(self.url, {'q': 'Shaft'})
         self.assertEqual(self._skus(response), {'COMP-3150', 'COMP-6010'})
         self.assertEqual(response.context['vendor_count'], 2)
-        self.assertContains(response, 'Search report: “shaft”')
+        self.assertContains(response, '<h2>Purchasing recommendation</h2>')
+        self.assertContains(response, '“shaft”')
         self.assertContains(response, '2 vendors')
         self.assertContains(response, 'Northwest Metals')          # each item shows its vendor
-        self.assertNotContains(response, 'data-can-draft')         # several vendors: no draft email
+        self.assertNotContains(response, 'data-can-draft')         # viewers cannot draft
         self.assertNotContains(response, 'schedule-bar')
+
+    def test_planner_can_draft_the_search_report(self, _today):
+        from mrp import drafts
+        self.client.force_login(make_user('pat', 'planner'))
+        page = self.client.get(self.url, {'q': 'shaft'})
+        self.assertContains(page, 'data-can-draft="search"')
+        self.assertContains(page, 'data-search="shaft"')
+        self.assertNotContains(page, 'schedule-bar')               # schedules are per vendor
+        url = reverse('mrp:report_draft')
+        with mock.patch.object(drafts, 'save_draft', return_value=True) as save:
+            response = self.client.post(url, {'kind': 'search', 'key': 'shaft', 'qtys': '{"COMP-3150": "40"}'})
+            self.assertTrue(response.json()['ok'])
+            kwargs = save.call_args.kwargs
+            self.assertTrue(kwargs['pdf'].startswith(b'%PDF'))
+            self.assertTrue(kwargs['subject'].startswith('Purchasing recommendation - shaft - '))
+            self.assertEqual(kwargs['filename'], 'Purchasing recommendation shaft.pdf')
+            self.assertEqual(kwargs['to'], '')                     # two vendors: no recipient
+            self.client.post(url, {'kind': 'search', 'key': 'pacific'})
+            vendor = models.Vendor.objects.get(vendor_id='PACDRV')
+            self.assertEqual(save.call_args.kwargs['to'], vendor.email)       # one vendor: addressed to it
+            self.assertIn('Pacific Drives', save.call_args.kwargs['subject'])
+            self.assertEqual(self.client.post(url, {'kind': 'search', 'key': ' '}).status_code, 400)
 
     def test_vendor_name_gives_all_its_items_and_the_vendor_line(self, _today):
         response = self.client.get(self.url, {'q': 'pacific'})
@@ -1042,7 +1081,7 @@ class SearchReportTests(TestCase):
 
 @mock.patch('mrp.services.today', return_value=ANCHOR)
 class ReportOrderTests(TestCase):
-    """The reports list the items in the plan table's order: lowest months of supply first."""
+    """The reports list the items in the plan table's order: lowest months left with an order of 0 first."""
 
     def setUp(self):
         seed()
@@ -1055,7 +1094,7 @@ class ReportOrderTests(TestCase):
             response = self.client.get(url, params)
             report = [r.p.sku for page in response.context['pages'] for r in page]
             self.assertEqual(report, [sku for sku in table if sku in report], url)
-            months = [r.p.months_of_supply for page in response.context['pages'] for r in page]
+            months = [r.p.months_at_arrival_with(D(0)) for page in response.context['pages'] for r in page]
             known = [m for m in months if m is not None]
             self.assertEqual(known, sorted(known), url)
 
@@ -1079,6 +1118,10 @@ class TypedQtyReportTests(TestCase):
         self.assertEqual((qtys['COMP-2250'], qtys['COMP-2310']), (1250, 0))   # a typed 0 is kept too
         self.assertContains(response, 'value="1250"')
         self.assertNotEqual(default['COMP-2250'], 1250)
+        # Qty to order is the sum of every Order qty on the report
+        self.assertEqual(response.context['order_qty'], sum(qtys.values()))
+        self.assertContains(response, 'Qty to order <strong data-order-qty>%s</strong>' % f"{sum(qtys.values()):,.0f}")
+        self.assertNotContains(response, 'items to order')
 
     def test_search_report_uses_typed_qtys_and_keeps_suggestions(self, _today):
         url = reverse('mrp:search_report')
@@ -1094,3 +1137,11 @@ class TypedQtyReportTests(TestCase):
             qtys = self._qtys(self.client.get(url, {'qtys': bad}))
             self.assertEqual(set(qtys), set(default), bad)
         self.assertEqual(self._qtys(self.client.get(url, {'qtys': '{"COMP-2250": "abc"}'}))['COMP-2250'], 0)
+
+    def test_typed_qtys_do_not_change_the_order(self, _today):
+        url = reverse('mrp:vendor_report', args=['NWMETL'])
+        plain = [r.p.sku for page in self.client.get(url).context['pages'] for r in page]
+        skus = list(plain)
+        typed = {sku: str(100000 * (n + 1)) for n, sku in enumerate(skus)}
+        ordered = [r.p.sku for page in self.client.get(url, {'qtys': json.dumps(typed)}).context['pages'] for r in page]
+        self.assertEqual(ordered, plain)

@@ -52,7 +52,7 @@ Superusers count as planners. Add users and groups in `/admin/`. Users here are 
 
 ### Vendor report
 
-Pick a vendor chip and press **Vendor report** to get an A4 report with all of the vendor's items in a single table, in the same order as the plan table: lowest months of supply first (order quantity starts at the suggestion for items to order, 0 for the others, and can be edited). Months when order arrives is shown excluding and including the order quantity, and the including column updates as you type. Each page holds 25 items; longer lists continue on the next page. Print or save it as PDF from the pop-up.
+Pick a vendor chip and press **Vendor report** to get an A4 report with all of the vendor's items in a single table, in the same order as the plan table: lowest "months left with this order" first, counted with an order qty of 0 so typed quantities never re-order the list (order quantity starts at the suggestion for items to order, 0 for the others, and can be edited). Months when order arrives is shown excluding and including the order quantity, and the including column updates as you type. Each page holds 25 items; longer lists continue on the next page. Print or save it as PDF from the pop-up.
 
 ### Scheduled drafts
 

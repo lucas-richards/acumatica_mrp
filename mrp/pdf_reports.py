@@ -98,29 +98,42 @@ def usage_style(p, basis):
 
 
 def vendor_pdf(context) -> bytes:
-    """The vendor report: 25 items to a page, header and column titles repeated on every page."""
+    """The vendor report (or the search report, when context has 'search'): 25 items to a page, header and
+    column titles repeated on every page."""
     story = []
     pages = context['pages']
     vendor = context['vendor']
+    search = context.get('search')
+    several = bool(search) and context.get('vendor_count', 1) != 1
+    title = 'Purchasing recommendation' if search else 'Vendor purchasing recommendation'
+    heading = f'“{search}”' if search else context['vendor_name']
     for number, rows in enumerate(pages, start=1):
-        story.append(_header('Vendor purchasing recommendation', context['today'], context['requested_by'],
+        story.append(_header(title, context['today'], context['requested_by'],
                              page=f'{number} of {len(pages)}'))
         story.append(Spacer(1, 3 * mm))
-        name = Paragraph(_s(context['vendor_name']).replace('&', '&amp;'), BIG)
+        name = Paragraph(_s(heading).replace('&', '&amp;').replace('<', '&lt;'), BIG)
         total = Paragraph('Order total&nbsp;&nbsp;$%s' % f"{context['order_total']:,.2f}",
                           ParagraphStyle('tot', parent=BIG, alignment=2))
         top = Table([[name, total]], colWidths=[WIDTH * 0.55, WIDTH * 0.45])
         top.setStyle(TableStyle([('VALIGN', (0, 0), (-1, -1), 'MIDDLE'), ('LEFTPADDING', (0, 0), (-1, -1), 0),
                                  ('RIGHTPADDING', (0, 0), (-1, -1), 0)]))
         story.append(top)
-        details = [f"Vendor ID {context['vendor_id']}"]
+        if several:
+            details = [f"{context['item_count']} items", f"{context['vendor_count']} vendors"]
+        elif search:
+            details = [f"{context['item_count']} item{'s' if context['item_count'] != 1 else ''}",
+                       f"Vendor {context['vendor_name']}", f"Vendor ID {context['vendor_id']}"]
+        else:
+            details = [f"Vendor ID {context['vendor_id']}"]
+        if vendor and not vendor.active:
+            details.append('Inactive in Acumatica')
         if vendor and vendor.lead_time_days:
             details.append(f"Vendor lead time {lead_time(vendor.lead_time_days)}")
         if vendor and vendor.email:
             details.append(vendor.email)
-        count = context['to_order_count']
-        details.append(f"{count} item{'s' if count != 1 else ''} to order")
-        story.append(Paragraph(' &nbsp;|&nbsp; '.join(d.replace('&', '&amp;') for d in details), NORMAL))
+        details.append(f"Qty to order {context['order_qty']:,.0f}" if context['order_qty'] == int(context['order_qty'])
+                       else f"Qty to order {context['order_qty']:,.2f}")
+        story.append(Paragraph(' &nbsp;|&nbsp; '.join(d.replace('&', '&amp;').replace('<', '&lt;') for d in details), NORMAL))
         story.append(Paragraph('Items', H3))
         head1 = ['Item', 'Order qty', '2 yr / mo', '6 mo / mo', 'Avail + on order + in rec.', 'Months of inventory',
                  'Months when order arrives', '', 'Last PO', 'Last price']
@@ -142,7 +155,10 @@ def vendor_pdf(context) -> bytes:
             supply = Paragraph(f'{fmt_qty(p.stock_for_arrival)}<br/><font size="6">{fmt_qty(c.on_hand)} + '
                                f'{fmt_qty(c.on_order)} + {fmt_qty(c.in_receiving)}</font>'
                                + (f'<br/><font size="6">+ {fmt_qty(c.on_hold)} on hold</font>' if c.on_hold else ''), SMALL)
-            data.append([_cell(f'{p.sku} · {desc}'), _cell(fmt_qty(r.qty)),
+            item = _s(f'{p.sku} · {desc}').replace('&', '&amp;').replace('<', '&lt;')
+            if several:
+                item += '<br/><font size="6">%s</font>' % _s(c.vendor_name or c.vendor_id or 'No vendor').replace('&', '&amp;').replace('<', '&lt;')
+            data.append([Paragraph(item, SMALL), _cell(fmt_qty(r.qty)),
                          _cell('—' if c.long_term_usage is None else fmt_qty(c.long_term_usage), usage_style(p, 'two_year')),
                          _cell(fmt_qty(c.issue_demand_per_month or 0), usage_style(p, 'six')),
                          supply, _cell(inventory), _cell(excl), _cell(incl), last_po, _cell(price)])

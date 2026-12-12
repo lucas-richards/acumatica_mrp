@@ -31,6 +31,7 @@ from .rest import AcumaticaError, AcumaticaPermissionError
 log = logging.getLogger('acumatica')
 
 ON_HOLD_PO_STATUS = 'On Hold'
+ACTIVE_VENDOR_STATUS = 'Active'
 OPEN_PO_STATUSES = ('Open', ON_HOLD_PO_STATUS, 'Pending Printing', 'Pending Email')
 LAST_PO_STATUSES = ('Completed', 'Closed')     # only finished orders count as the last order
 STOCK_PO_LINE_TYPES = ('Goods for IN', 'Goods for Inventory', 'Goods for Manufacturing', 'Goods for SO')
@@ -464,12 +465,11 @@ def fetch_all(client: Client, options: FetchOptions) -> FetchResult:
                 'lot_size': lot or None,
             })
 
-    # 3. Vendors
+    # 3. Vendors: every status, so an item whose vendor is no longer Active still has its vendor (flagged)
     data['vendors'] = [{
         'vendor_id': (v.get('VendorID') or '').strip(), 'name': v.get('VendorName') or v.get('VendorID'),
-        'lead_time_days': v.get('LeadTimedays') or None, 'email': '',
-    } for v in client.fetch('default', 'Vendor', filter="Status eq 'Active'",
-                            select=['VendorID', 'VendorName', 'Status', 'LeadTimedays'])]
+        'lead_time_days': v.get('LeadTimedays') or None, 'email': '', 'active': v.get('Status') == ACTIVE_VENDOR_STATUS,
+    } for v in client.fetch('default', 'Vendor', select=['VendorID', 'VendorName', 'Status', 'LeadTimedays'])]
 
     # 4. Purchase orders: open lines and history
     since = months_ago(today, options.last_po_months)

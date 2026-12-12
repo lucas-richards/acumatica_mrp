@@ -84,7 +84,7 @@ def build_plan_inputs(
     po_history: Iterable[Row],
     fg_demand: Mapping[str, Decimal],
     issue_demand: Optional[Mapping[str, Decimal]] = None,
-    unproduced_orders: Optional[Mapping[str, Decimal]] = None,
+    on_sales_order: Optional[Mapping[str, Decimal]] = None,
     last_production: Optional[Mapping[str, tuple[Decimal, dt.date]]] = None,
     issue_history: Optional[Mapping[str, tuple[Decimal, int]]] = None,
     fg_history: Optional[Mapping[str, tuple[Decimal, int]]] = None,
@@ -159,7 +159,7 @@ def build_plan_inputs(
             demand_per_month=fg_demand.get(item['sku']),
             last_run_qty=(last_production or {}).get(item['sku'], (None, None))[0],
             last_run_date=(last_production or {}).get(item['sku'], (None, None))[1],
-            unproduced_orders=(unproduced_orders or {}).get(item['sku'], Decimal(0)),
+            on_sales_order=(on_sales_order or {}).get(item['sku'], Decimal(0)),
         )
         for item in items if item['kind'] == FINISHED_GOOD
     ]
@@ -205,6 +205,7 @@ def build_plan_inputs(
             description=item.get('description', ''),
             vendor_id=vendor_id,
             vendor_name=vendor['name'] if vendor else vendor_id,
+            vendor_active=bool(vendor.get('active', True)) if vendor else True,
             on_hand=qty_on_hand.get(sku, Decimal(0)),
             on_order=qty_on_order.get(sku, Decimal(0)),
             on_hold=qty_on_hold.get(sku, Decimal(0)),

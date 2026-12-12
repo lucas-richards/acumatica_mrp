@@ -39,7 +39,7 @@ def write_plan_csv(out, result) -> None:
         return (p.component.vendor_name or 'No vendor', p.component.vendor_id or '')
 
     for (vendor_name, vendor_id), rows in groupby(sorted(result.plans, key=vendor_key), key=vendor_key):
-        rows = list(rows)   # already in urgency order within each vendor (stable sort): lowest months of supply first
+        rows = list(rows)   # already in urgency order within each vendor (stable sort): lowest months left with an order of 0 first
         for p in rows:
             c = p.component
             writer.writerow([

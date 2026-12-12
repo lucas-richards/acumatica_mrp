@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from planning import demand as demand_mod
 from planning import mrp
-from planning.demand import ASSEMBLY_SOURCE, ISSUE_SOURCE, OPEN_PO_SOURCE, OPEN_SO_SOURCE, MonthlyQty
+from planning.demand import ASSEMBLY_SOURCE, ISSUE_SOURCE, OPEN_SO_SOURCE, MonthlyQty
 from planning.inputs import PlanInputs, build_plan_inputs
 from planning.models import BASIS_CUSTOM, BASIS_SIX, STATUS_RANK, ComponentPlan, Flag, PlanSummary, QtyMode, Status
 from planning.reminders import VendorReminder, vendor_reminders
@@ -88,13 +88,12 @@ def usage_histories(on: dt.date) -> tuple[dict, dict]:
     return history([ISSUE_SOURCE, ASSEMBLY_SOURCE]), history(['trailing_invoices', ASSEMBLY_SOURCE])
 
 
-def unproduced_orders() -> dict[str, Decimal]:
-    """Open sales order quantity per finished good that has no production order behind it:
-    open sales orders less the quantity still to be produced, never below zero."""
+def on_sales_order() -> dict[str, Decimal]:
+    """Quantity on open sales orders per finished good. Shown in the finished-goods table only: it never
+    changes available, months of supply or the suggestion (usage already reflects what is sold)."""
     totals: dict[str, Decimal] = {}
-    for source, sign in ((OPEN_SO_SOURCE, 1), (OPEN_PO_SOURCE, -1)):
-        for sku, qty in models.DemandBucket.objects.filter(source=source).values_list('sku', 'qty'):
-            totals[sku] = totals.get(sku, Decimal(0)) + sign * qty
+    for sku, qty in models.DemandBucket.objects.filter(source=OPEN_SO_SOURCE).values_list('sku', 'qty'):
+        totals[sku] = totals.get(sku, Decimal(0)) + qty
     return {sku: qty for sku, qty in totals.items() if qty > 0}
 
 
@@ -112,7 +111,7 @@ def load_inputs(settings_obj: models.PlanSettings, on: dt.date) -> PlanInputs:
         po_history=models.PoHistory.objects.values(),
         fg_demand=fg_demand(settings_obj.demand_source, settings_obj.demand_window_months, on),
         issue_demand=issue_demand(settings_obj.demand_window_months, on),
-        unproduced_orders=unproduced_orders(),
+        on_sales_order=on_sales_order(),
         issue_history=issue_history,
         usage_choices=usage_choices,
         warning_acks=acks,
@@ -225,7 +224,8 @@ def options_from_query(params, settings_obj: models.PlanSettings) -> PlanOptions
     """Only the vendor filter comes from the query string; cover and quantity mode are fixed."""
     options = default_options(settings_obj)
     vendor = (params.get('vendor') or '').strip()
-    if vendor and models.Vendor.objects.filter(vendor_id=vendor).exists():
+    if vendor and (models.Vendor.objects.filter(vendor_id=vendor).exists()
+                   or models.ItemVendor.objects.filter(vendor_id=vendor).exists()):
         options.vendor_id = vendor
     return options
 

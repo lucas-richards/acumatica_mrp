@@ -20,6 +20,7 @@ class Vendor(models.Model):
     name = models.CharField(max_length=255)
     lead_time_days = models.PositiveIntegerField(null=True, blank=True)
     email = models.CharField(max_length=255, blank=True)
+    active = models.BooleanField(default=True)   # False: not Active in Acumatica (inactive, on hold, ...)
 
     class Meta:
         ordering = ['name']

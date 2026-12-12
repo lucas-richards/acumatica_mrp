@@ -393,15 +393,19 @@ function updateWithOrder(event) {
   }
 
   // Vendor page: the order total (quantity x last PO price, items without a price count as 0) follows the quantities
+  // and the qty to order is the sum of the quantity boxes
   function updateTotal() {
-    var total = 0;
+    var total = 0, qtys = 0;
     dialog.querySelectorAll('tr[data-sku]').forEach(function (line) {
       var price = parseFloat(line.dataset.price), box = line.querySelector('[data-report-qty]');
       var qty = box ? parseFloat(String(box.value).replace(/,/g, '')) || 0 : 0;
+      qtys += qty;
       if (price) { total += qty * price; }
     });
     var text = '$' + total.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
     dialog.querySelectorAll('[data-order-total]').forEach(function (el) { el.textContent = text; });
+    var qtyText = qtys.toLocaleString('en-US', {maximumFractionDigits: 2});
+    dialog.querySelectorAll('[data-order-qty]').forEach(function (el) { el.textContent = qtyText; });
   }
 
   function updateWith(sheet) {
@@ -427,8 +431,9 @@ function updateWithOrder(event) {
     if (!sheet || !sheet.dataset.draftUrl) { return; }
     var form = new FormData();
     form.append('kind', sheet.dataset.canDraft);
-    form.append('key', sheet.dataset.sku);
-    if (sheet.dataset.canDraft === 'vendor') {
+    form.append('key', sheet.dataset.canDraft === 'search' ? sheet.dataset.search : sheet.dataset.sku);
+    if (sheet.dataset.canDraft === 'search') { form.append('status', sheet.dataset.status || ''); }
+    if (sheet.dataset.canDraft === 'vendor' || sheet.dataset.canDraft === 'search') {
       var qtys = {};
       dialog.querySelectorAll('tr[data-sku]').forEach(function (line) {
         var box = line.querySelector('[data-report-qty]');
